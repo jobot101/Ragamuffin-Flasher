@@ -59,6 +59,10 @@ Or the board page's **Install latest** (phone with mobile data). **The flasher d
 ## Original stair plan (reference only)
 Claude Docs "Green room stair lighting plan": two flights (~10 + 12 steps) at a landing, strips under the nosings. Owner's calls then: no sensors; brightness and colour only — later widened to the modes above.
 
+## Stairs status (Nov 28 2026)
+- The stair run lights every LED evenly in solid colours (teal with warm ends, photo Nov 28). An earlier scrambled look (blue dots with red/white/green clusters, white pixels) was cleared on site before that; cause not recorded. If it comes back: Solid at 20 % in red/green/blue/white — a repeating 3–4 LED pattern means an RGBW strip (add an RGBW option), patchy means the data signal (74AHCT125 + 330 Ω, shared ground).
+- A diagonal run of pixels goes up the wall beside the stair; it can be its own section in `rings`.
+
 ## Unverified on hardware
 - The modes, rings/sync, Ragamuffin modes and board-name rename have built in CI but not been seen running.
 - Real pixel counts and ring lengths of the window; the reel's voltage and chip.
