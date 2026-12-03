@@ -74,7 +74,7 @@ static Song song;
 static const uint8_t VEL[4] = {0, 60, 100, 127};
 static const uint8_t DEF_NOTE[TRACKS] = {36, 38, 39, 42, 46, 45, 50, 49};
 
-USBMIDI usbMidi("DrumSeq");
+USBMIDI usbMidi;                 // name comes from USB.productName("DrumSeq") (core 3.2 has no name ctor)
 static SemaphoreHandle_t midiLock;
 static esp_timer_handle_t seqTimer;
 
