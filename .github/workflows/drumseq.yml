@@ -1,0 +1,86 @@
+# Drum sequencer (drumseq/): builds on its own and publishes ONLY https://jobot101.github.io/Ragamuffin-Flasher/drum/.
+# Phone-controlled MIDI drum sequencer + solenoids (Adafruit 8-ch MCP23017 driver) on an ESP32-S3 N16R8.
+# 16 MB image (two 3 MB OTA slots), octal PSRAM (these N16R8 boards crash without it). USB-OTG (TinyUSB) so the native
+# USB port is a USB MIDI device; the serial log is on UART0 (the CH343 "COM" port), so flash it through that port.
+name: drumseq
+
+on:
+  push:
+    branches: [main, "dev/**"]
+    paths: [drumseq/**, .github/workflows/drumseq.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: drumseq-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/.cache/arduino
+          key: arduino-esp32-3.2.0
+
+      - uses: arduino/setup-arduino-cli@v2
+      - name: install esp32 core 3.x
+        run: |
+          URL=https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index --additional-urls $URL
+          arduino-cli core install esp32:esp32@3.2.0 --additional-urls $URL
+
+      - name: compile
+        run: |
+          set -o pipefail
+          echo "#define FW_VERSION \"${GITHUB_SHA::7}\"" > drumseq/version.h
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:USBMode=default,CDCOnBoot=default,PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB" \
+            --export-binaries --output-dir out drumseq 2>&1 | tee drum.log
+
+      - name: report compile errors
+        if: failure()
+        run: grep -E "error:|Error" drum.log | head -30 | while IFS= read -r l; do echo "::error::${l//%/%25}"; done
+
+      - name: package
+        run: |
+          B0=$(find ~/.arduino15 -name boot_app0.bin | head -1)
+          d=drum; mkdir -p $d
+          cp out/drumseq.ino.bootloader.bin $d/bootloader.bin
+          cp out/drumseq.ino.partitions.bin $d/partitions.bin
+          cp "$B0" $d/boot_app0.bin
+          cp out/drumseq.ino.bin $d/drumseq.bin
+          cat > $d/manifest.json <<JSON
+          {"name":"drum sequencer","version":"${GITHUB_SHA::7}","builds":[{"chipFamily":"ESP32-S3","parts":[
+            {"path":"bootloader.bin","offset":0},{"path":"partitions.bin","offset":32768},
+            {"path":"boot_app0.bin","offset":57344},{"path":"drumseq.bin","offset":65536}]}]}
+          JSON
+          ls -la $d
+          echo "::notice::drumseq ${GITHUB_SHA::7}: $(stat -c %s $d/drumseq.bin) bytes"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drum
+          path: drum/
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: { group: gh-pages, cancel-in-progress: false }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: drum, path: drum }
+      - name: publish drum/ only (rest of the flasher site untouched)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: drum
+          destination_dir: drum
+          keep_files: true

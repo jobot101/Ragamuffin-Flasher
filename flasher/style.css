@@ -21,6 +21,8 @@ body[data-board="chime"] { --gem: var(--red); }
 body[data-board="chimebox"] { --gem: var(--red); }
 body[data-board="window"] { --gem: var(--yellow); }
 body[data-board="stairs"] { --gem: var(--blue); }
+body[data-board="drum"] { --gem: var(--red); }
+body[data-board="pad"] { --gem: var(--green); }
 
 * { box-sizing: border-box; }
 html, body { background: var(--paper); }
@@ -66,6 +68,8 @@ p { margin: 0; }
 .board[data-board="chimebox"] { --g: var(--red); }
 .board[data-board="window"] { --g: var(--yellow); }
 .board[data-board="stairs"] { --g: var(--blue); }
+.board[data-board="drum"] { --g: var(--red); }
+.board[data-board="pad"] { --g: var(--green); }
 .board.on { background: color-mix(in srgb, var(--g) 26%, var(--paper)); box-shadow: inset 7px 0 0 var(--g), inset 9px 0 0 var(--ink); padding-left: 22px; }
 .board.on .gem { width: 24px; height: 24px; }
 .board:disabled { opacity: 1; }

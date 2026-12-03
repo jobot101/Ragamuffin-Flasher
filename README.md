@@ -39,6 +39,8 @@ Every push to `main` builds only what changed. Each workflow publishes to its ow
 - `chime/**` → `.github/workflows/chime.yml` → `chime/`
 - `chime_box/**` → `.github/workflows/chimebox.yml` → `chimebox/`
 - `window/**` → `.github/workflows/window.yml` → `window/` (and a copy in `stairs/` for boards from its stair-lights days)
+- `drumseq/**` → `.github/workflows/drumseq.yml` → `drum/` (drum sequencer)
+- `drumpad/**` → `.github/workflows/drumpad.yml` → `pad/` (drum pad, pin finder for now)
 - `flasher/**` → `.github/workflows/flasher.yml` → the page itself
 
 Firmware is compiled with arduino-cli and esp32 core 3.2.0 into a 4 MB image that runs on any S3. The page reads the arm and camera files from `https://jobot101.github.io/xarm/`.
