@@ -12,3 +12,5 @@ stairs/app/node_modules/
 stairs/app/dist/
 drumseq/version.h
 drumpad/version.h
+hexapod/version.h
+hexapod/build/
