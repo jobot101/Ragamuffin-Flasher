@@ -1,0 +1,3 @@
+{"name":"drum sequencer","version":"98efa97","builds":[{"chipFamily":"ESP32-S3","parts":[
+  {"path":"bootloader.bin","offset":0},{"path":"partitions.bin","offset":32768},
+  {"path":"boot_app0.bin","offset":57344},{"path":"drumseq.bin","offset":65536}]}]}
