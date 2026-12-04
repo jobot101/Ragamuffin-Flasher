@@ -770,7 +770,14 @@ static void serviceShow(uint32_t now) {
     int32_t late = (int32_t)(now - t0);
     if (late < 0) break;
     if (late > 200000) { showStartUs += (uint32_t)late; t0 = now; }
-    requestOut(e.out, e.vel ? e.vel : 100, e.us, t0, SRC_AUTO);
+    if (e.out >= SERVO_BASE) {                 // a servo shaker hit: hand it to the servo task, never wait
+      if (e.out < SERVO_BASE + SERVO_CH && servoQ) {
+        ServoMsg m = {(uint8_t)(e.out - SERVO_BASE), (uint8_t)(e.vel ? e.vel : 100)};
+        if (xQueueSend(servoQ, &m, 0) != pdTRUE) servoLost = servoLost + 1;
+      }
+    } else {
+      requestOut(e.out, e.vel ? e.vel : 100, e.us, t0, SRC_AUTO);
+    }
     showIdx++;
   }
   int32_t pos = (int32_t)(now - showStartUs);

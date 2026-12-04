@@ -11,9 +11,20 @@
 //   sweep <ch>    - slow sweep 1000 -> 2000 -> 1500 us
 //   center        - all 32 channels to 1500 us
 //   off           - all channels off (limp)
-// Servos stay limp until commanded.
+//   hit <ch> <vel>                          - one shaker hit (what the beat box sends)
+//   shaker <ch> <mode> <center> <width> <return ms>  - set + save a shaker (mode 0 flip, 1 shake, 2 velocity)
+//   shakers       - list the shakers' settings
+// Servos stay limp until commanded, and go limp again 4 s after a shaker's last hit.
+//
+// Beat box link: the hall chimes BOX (chime_box/servo.cpp) sends one UDP datagram per shaker hit,
+// "hit <ch> <vel>\n", to port 47720. Shows on the BOX use outputs 65-96 for servo channels 0-31.
+// The motion is chosen here, per channel:
+//   0 flip      each hit swings to the other side: center +/- width
+//   1 shake     out to center + width on the hit, back to center after <return ms>
+//   2 velocity  like flip, but the swing is width * velocity / 127 (at least a third of it)
 
 #include <Wire.h>
+#include <WiFiUdp.h>
 #include "ragamuffin_ota.h"
 #if __has_include("version.h")
 #include "version.h"
@@ -28,8 +39,18 @@
 #define ADDR_A  0x41   // channels 0-15  (Freenove mapping)
 #define ADDR_B  0x40   // channels 16-31
 
+#define HIT_PORT 47720 // the beat box's shaker hits (chime_box/servo.cpp)
+#define IDLE_MS  4000  // a shaker goes limp this long after its last hit
+
 bool ready = false;
 String out;            // reply buffer for web commands
+
+struct Shaker { uint8_t mode; uint16_t center, width, retMs; };   // saved as one blob, NVS "shk"/"cfg"
+Shaker shk[32];
+bool     side[32];                 // flip: which side it's on
+uint32_t backAt[32], lastHit[32];  // shake: when to return to center; any: last hit (millis, 0 = none)
+uint32_t hits = 0, badPkts = 0;
+WiFiUDP  udp;
 
 void say(const char *fmt, ...) {
   char b[160];
@@ -100,6 +121,70 @@ void allOff() {
   if (present(ADDR_B)) wr(ADDR_B, 0xFD, 0x10);
 }
 
+void shakerDefaults() {
+  for (int c = 0; c < 32; c++) shk[c] = {0, 1500, 250, 120};
+}
+
+void loadShakers() {
+  shakerDefaults();
+  Preferences p;
+  if (p.begin("shk", true)) {
+    if (p.getBytesLength("cfg") == sizeof shk) p.getBytes("cfg", shk, sizeof shk);
+    p.end();
+  }
+}
+
+void saveShakers() {
+  Preferences p;
+  if (p.begin("shk", false)) { p.putBytes("cfg", shk, sizeof shk); p.end(); }
+}
+
+// one hit from the beat box (or the page). Never blocks: shake's return is done later by serviceShakers().
+void hit(int ch, int vel) {
+  if (ch < 0 || ch > 31 || !ready) { badPkts++; return; }
+  vel = constrain(vel, 1, 127);
+  const Shaker& s = shk[ch];
+  int w = s.width;
+  if (s.mode == 2) w = max(w / 3, w * vel / 127);
+  side[ch] = !side[ch];
+  int us = s.mode == 1 ? s.center + w : (side[ch] ? s.center + w : s.center - w);
+  setPulse(ch, us);
+  backAt[ch] = s.mode == 1 ? (millis() + s.retMs) | 1 : 0;
+  lastHit[ch] = millis() | 1;
+  hits++;
+}
+
+void serviceShakers() {
+  uint32_t now = millis();
+  for (int c = 0; c < 32; c++) {
+    if (backAt[c] && (int32_t)(now - backAt[c]) >= 0) { backAt[c] = 0; setPulse(c, shk[c].center); }
+    if (lastHit[c] && now - lastHit[c] > IDLE_MS) { lastHit[c] = 0; backAt[c] = 0; setPulse(c, 0); }   // limp
+  }
+}
+
+void readHits() {
+  for (int k = 0; k < 16; k++) {               // a burst at most per loop pass
+    int n = udp.parsePacket();
+    if (n <= 0) return;
+    char b[32];
+    int l = udp.read(b, sizeof b - 1);
+    b[l > 0 ? l : 0] = 0;
+    int ch, vel;
+    if (sscanf(b, "hit %d %d", &ch, &vel) == 2) hit(ch, vel);
+    else badPkts++;
+  }
+}
+
+void listShakers() {
+  static const char* M[] = {"flip", "shake", "velocity"};
+  for (int c = 0; c < 32; c++) {
+    const Shaker& s = shk[c];
+    if (c > 2 && s.mode == 0 && s.center == 1500 && s.width == 250 && s.retMs == 120) continue;   // defaults past 2
+    say("ch %d: %s, center %u, width %u, return %u ms\n", c, M[s.mode % 3], s.center, s.width, s.retMs);
+  }
+  say("hits %lu, bad %lu, listening on UDP %d\n", (unsigned long)hits, (unsigned long)badPkts, HIT_PORT);
+}
+
 void sweep(int ch) {
   for (int us = 1500; us >= 1000; us -= 10) { setPulse(ch, us); delay(15); }
   for (int us = 1000; us <= 2000; us += 10) { setPulse(ch, us); delay(15); }
@@ -113,7 +198,20 @@ void runCmd(String line) {
   if (line == "scan") { scan(); return; }
   if (line == "init") { initAll(); return; }
   if (line == "off")  { allOff(); say("all off\n"); return; }
+  // shaker settings work without servo power (saved; used once the board is up)
+  if (line == "shakers") { listShakers(); return; }
+  int sc, mode, center, width, ret;
+  if (sscanf(line.c_str(), "shaker %d %d %d %d %d", &sc, &mode, &center, &width, &ret) == 5) {
+    if (sc < 0 || sc > 31 || mode < 0 || mode > 2) { say("shaker: ch 0-31, mode 0-2\n"); return; }
+    center = constrain(center, 700, 2300);
+    width  = constrain(width, 20, 800);
+    shk[sc] = {(uint8_t)mode, (uint16_t)center, (uint16_t)width, (uint16_t)constrain(ret, 30, 1000)};
+    saveShakers();
+    listShakers();
+    return;
+  }
   if (!ready) { say("not initialized - power the board, then: init\n"); return; }
+  if (sscanf(line.c_str(), "hit %d %d", &sc, &mode) == 2) { hit(sc, mode); say("hit ch %d vel %d\n", sc, mode); return; }
   if (line == "center") {
     for (int ch = 0; ch < 32; ch++) { setPulse(ch, 1500); delay(40); }  // staggered for inrush
     say("all at 1500\n");
@@ -131,14 +229,22 @@ static const char PAGE[] PROGMEM = R"HTML(<!doctype html><html><head>
 button,input{padding:12px;margin:4px 0;border-radius:8px;border:1px solid #444;background:#222;color:#eee;font-size:16px}
 .row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.row button{width:100%}
 .go{background:#c8102e;border:0;font-weight:bold}#c{width:100%;box-sizing:border-box}
+.row input,.row select{width:100%;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #444;background:#222;color:#eee}
 pre{background:#000;padding:10px;border-radius:8px;min-height:160px;white-space:pre-wrap;font-size:13px}
 a{color:#888}</style></head><body>
 <h2>Hexapod servo board</h2>
 <div class=row><button onclick=s('scan')>scan</button><button onclick=s('init')>init</button>
 <button onclick=s('center')>center</button><button class=go onclick=s('off')>off</button></div>
 <input id=c placeholder='15 1500  |  sweep 15' onkeydown="if(event.key=='Enter')s(this.value)">
+<h3>Shaker (beat box hits)</h3>
+<div class=row><input id=sc type=number value=0 title=channel><select id=sm><option value=0>flip</option>
+<option value=1>shake</option><option value=2>velocity</option></select>
+<input id=sct type=number value=1500 title=center><input id=sw type=number value=250 title=width></div>
+<div class=row><input id=sr type=number value=120 title="return ms"><button onclick=save()>save</button>
+<button onclick="s('hit '+sc.value+' 100')">test hit</button><button onclick="s('shakers')">list</button></div>
 <pre id=o></pre><a href=/update>firmware update</a> &middot; <a href=/wifi>wifi</a>
-<script>function s(c){fetch('/cmd?c='+encodeURIComponent(c)).then(r=>r.text()).then(t=>{o.textContent=t+o.textContent})}</script>
+<script>function s(c){fetch('/cmd?c='+encodeURIComponent(c)).then(r=>r.text()).then(t=>{o.textContent=t+o.textContent})}
+function save(){s(['shaker',sc.value,sm.value,sct.value,sw.value,sr.value].join(' '))}</script>
 </body></html>)HTML";
 
 void setup() {
@@ -153,12 +259,16 @@ void setup() {
   ragaWeb.on("/", []() { ragaWeb.send(200, "text/html", PAGE); });
   ragaWeb.on("/cmd", []() { out = ""; runCmd(ragaWeb.arg("c")); ragaWeb.send(200, "text/plain", out); });
 
+  loadShakers();
+  udp.begin(HIT_PORT);                     // the beat box's shaker hits
   out = ""; initAll();                     // no full scan at boot (use "scan" command if needed)
-  Serial.println("cmds: scan | init | <ch> <us> | sweep <ch> | center | off");
+  Serial.println("cmds: scan | init | <ch> <us> | sweep <ch> | center | off | hit <ch> <vel> | shaker ... | shakers");
 }
 
 void loop() {
   ragaOtaLoop();
+  readHits();
+  serviceShakers();
   if (Serial.available()) {
     out = "";
     runCmd(Serial.readStringUntil('\n'));

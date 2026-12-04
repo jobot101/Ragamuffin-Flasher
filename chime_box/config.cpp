@@ -351,6 +351,9 @@ void loadCfg() {
   mqttPort = prefs.isKey("mport") ? prefs.getUShort("mport", 1883) : 1883;
   if (!mqttPort) mqttPort = 1883;
   apPass   = gStr("appass");
+  if (prefs.isKey("svh")) servoHost = gStr("svh");          // servo board (servo.cpp); default "hexapod"
+  servoPort = prefs.isKey("svp") ? prefs.getUShort("svp", SERVO_PORT) : SERVO_PORT;
+  if (!servoPort) servoPort = SERVO_PORT;
 
   cfg.capUs    = gInt("cap", cfg.capUs);
   cfg.supplyMa = gInt("supma", cfg.supplyMa);
@@ -541,6 +544,15 @@ bool saveMqtt() {
   prefs.putUShort("mport", mqttPort);
   prefs.putString("muser", mqttUser);
   prefs.putString("mpass", mqttPass);
+  endWrite();
+  return true;
+}
+
+bool saveServo() {                 // servo board host/port (servo.cpp); the web handler set them with servoSet()
+  String h = servoHost; h.trim();
+  if (!beginWrite()) return false;
+  prefs.putString("svh", h);
+  prefs.putUShort("svp", servoPort ? servoPort : SERVO_PORT);
   endWrite();
   return true;
 }

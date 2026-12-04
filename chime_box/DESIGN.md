@@ -284,3 +284,13 @@ The PC can play music on the BOX's own speaker, with solenoid strikes locked to 
 - **FQBN:** `esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB`
 - **Libraries:** LovyanGFX and PubSubClient.
 - **Rules:** no warnings in this code with `--warnings default`. Nothing secret in the source.
+
+## Servo shakers (servo.cpp, added 2026-12-04)
+- **What:** shakers moved by hobby servos on the hexapod servo board (`hexapod/`, its own ESP32-S3), played in time with stored shows.
+- **Never on the driver bus.** The servo board's I2C locked up at 400 kHz, and a hung driver bus could leave a coil on. It stays on its own ESP32 and gets hits over WiFi.
+- **Shows:** a line `<ms> <65-96> <velocity>` is a hit for servo channel 0-31 (ShowEv.out 64-95). Its pulse field is ignored.
+- **Core 1** only puts `{ch, vel}` in `servoQ` at the hit's time (`xQueueSend` with no wait; a full queue counts in `servoLost`). No network, no waiting, no coil.
+- **The servo task (core 0)** sends one UDP datagram per hit, `hit <ch> <vel>\n`, to `servoHost:servoPort` (default `hexapod`, 47720). A name is looked up with mDNS on the first hit, after a change, and at most every 10 s while it isn't found. Hits are dropped (counted) while there's no WiFi or no servo board.
+- **The servo board picks the motion** (flip side to side, shake and return, or a swing that follows velocity), set on its own page, so the BOX doesn't change when the motion does.
+- **Web:** `/servo` shows `{host, port, ip, found, sent, lost}`; `/servo?host=&port=` sets and saves them (`""` = off); `/servo/hit?ch=&v=` sends one test hit. `/status` carries the same object as `servo`.
+- **NVS:** `svh` (host), `svp` (port).

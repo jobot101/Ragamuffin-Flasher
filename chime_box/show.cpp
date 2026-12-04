@@ -2,6 +2,7 @@
 // Core 0 only. Files /show0.bin .. /show15.bin: a ShowHdr, then ShowEv[n] sorted by time.
 // Upload format (POST /song?name=..., text/plain body), one hit per line, '#' starts a comment:
 //     <time ms> <output 1-64> <velocity 1-127> [<exact pulse ms>]
+// Outputs 65-96 are servo channels 0-31 on the servo board (servo.cpp); their pulse is ignored.
 // With a pulse the hit is that exact length (bell articulations); without, the output's velocity curve.
 // Flash is never touched while anything plays: uploads and deletes are refused then, and a show is read into
 // showBuf (PSRAM) under the flash-write hold before core 1 is told to play it.
@@ -145,13 +146,13 @@ int showSave(const char* rawName, const char* text, size_t len, char* why, size_
     double t, o, v, ms = 0;
     int got = sscanf(b, "%lf %lf %lf %lf", &t, &o, &v, &ms);
     if (got <= 0) continue;                    // blank or comment
-    if (got < 3 || !(t >= 0) || t > SHOW_MAX_MS || o < 1 || o > MAX_OUT || v < 0 || v > 127 || !(ms >= 0) || ms > 1000) {
-      snprintf(why, wn, "line %lu: want <ms> <output 1-64> <velocity 0-127> [pulse ms]", (unsigned long)line);
+    if (got < 3 || !(t >= 0) || t > SHOW_MAX_MS || o < 1 || o > MAX_OUT + SERVO_CH || v < 0 || v > 127 || !(ms >= 0) || ms > 1000) {
+      snprintf(why, wn, "line %lu: want <ms> <output 1-64, servo 65-96> <velocity 0-127> [pulse ms]", (unsigned long)line);
       bad = true; break;
     }
     if (n >= SHOW_MAX_EV) { snprintf(why, wn, "too many hits (max %lu)", (unsigned long)SHOW_MAX_EV); bad = true; break; }
     uint32_t us = 0;
-    if (ms > 0) {
+    if (ms > 0 && o <= MAX_OUT) {              // servo hits (65-96) have no pulse: the servo board moves them
       double u = ms * 1000.0;
       us = u < MIN_PULSE_US ? MIN_PULSE_US : (u > HARD_CAP_US ? HARD_CAP_US : (uint32_t)(u + 0.5));
     }

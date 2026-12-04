@@ -52,6 +52,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
     - `audio.cpp`: the BOX speaker (PC music stream) and mics (calibration sweep, `/mic` stream to the PC).
     - `stream.cpp`: the PC music stream (UDP), strikes timed on the speaker's sample clock.
     - `show.cpp`: whole songs stored on FAT (`/song`), played from the BOX with no PC.
+    - `servo.cpp`: servo shakers. Show outputs 65–96 are servo channels 0–31 on the hexapod servo board; core 1 queues each hit and a core-0 task sends `hit <ch> <vel>` by UDP (port 47720) to the host in `/servo` (NVS `svh`/`svp`, default `hexapod`). The servo board never goes on the driver bus (it locks up at 400 kHz).
     - `simple.cpp`: the simple big-button page at `/` (the full page is at `/full`).
     - `lights.cpp`: WS2812 lights that follow the beat (24-LED ring on G39, 8x32 panel on G12); read-only on strikes.
   - **Generated files:** `presets.cpp` (the Tribe of Abraham presets, MIT). Regenerate them with `chime_box/tools/`; never hand-edit them.

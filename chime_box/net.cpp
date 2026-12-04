@@ -152,6 +152,7 @@ String statusJson() {
   addf(s, "\"stream\":{\"state\":%d,\"id\":%u,\"buf\":%ld,\"fired\":%lu,\"late\":%lu,\"short\":%lu,\"pkts\":%lu},",
        streamState(), (unsigned)streamId(), (long)streamBufMs(), (unsigned long)streamFired, (unsigned long)streamLate,
        (unsigned long)streamUnder, (unsigned long)streamPkts);
+  s += "\"servo\":"; s += servoJson(); s += ",";
   addf(s, "\"rev\":{\"outs\":%lu,\"pat\":[", (unsigned long)outsRev);
   for (int k = 0; k < SEQ_SLOTS; k++) addf(s, "%s%lu", k ? "," : "", (unsigned long)patRev[k]);
   s += "],\"dirty\":[";
@@ -858,6 +859,26 @@ static void setupWeb() {
     char why[96] = "";
     if (!showDelete(showArg(), why, sizeof why)) { server.send(409, "text/plain", why); return; }
     server.send(200, "application/json", showsJson());
+  });
+
+  // ---- servo shakers on the servo board (servo.cpp): show outputs 65-96 = servo channels 0-31 ----
+  // /servo                      -> {"host","port","ip","found","sent","lost"}
+  // /servo?host=hexapod&port=   -> set (saved), "" = off;   /servo/hit?ch=0&v=100 -> one test hit
+  server.on("/servo", [] {
+    if (server.hasArg("host")) {
+      String h = server.arg("host"); h.trim();
+      if (h.length() > 63) { bad("servo host: 63 characters at most"); return; }
+      servoSet(h, (uint16_t)clampi(argI("port", SERVO_PORT), 1, 65535));
+      if (!saveServo()) { server.send(503, "text/plain", "servo host not saved: try again"); return; }
+      evlog("servos: host %s", h.length() ? h.c_str() : "off");
+    }
+    server.send(200, "application/json", servoJson());
+  });
+  server.on("/servo/hit", [] {
+    int ch = argI("ch", 0);
+    if (ch < 0 || ch >= SERVO_CH) { bad("ch: 0-31"); return; }
+    if (!servoHit((uint8_t)ch, (uint8_t)clampi(argI("v", 100), 1, 127))) { server.send(503, "text/plain", "servo queue full"); return; }
+    server.send(200, "application/json", servoJson());
   });
 
   // ---- settings ----

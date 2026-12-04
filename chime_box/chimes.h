@@ -198,6 +198,26 @@ String showsJson();
 const char* showName(int slot);                     // "" when the slot is empty
 uint32_t showLen(int slot);                         // ms
 
+// ---------------- servo shakers: the hexapod servo board (hexapod/) over WiFi (servo.cpp) ----------------
+// A show line for "output" 65..96 is a hit for servo channel 0..31 on the servo board (ShowEv.out 64..95). Core 1
+// never touches the network: at the hit's time it only drops {ch, vel} in servoQ (no wait; full = counted, lost).
+// The servo task (core 0) sends "hit <ch> <vel>\n" by UDP to servoHost:servoPort; the servo board decides the motion.
+// Servos are not coils: no heat, budget or cap applies, and they never touch the driver bus (SDA 41 / SCL 40).
+constexpr uint8_t  SERVO_BASE = MAX_OUT;            // ShowEv.out of servo channel 0
+constexpr uint8_t  SERVO_CH   = 32;                 // the Freenove board's channels
+constexpr uint16_t SERVO_PORT = 47720;              // hexapod.ino listens here
+struct ServoMsg { uint8_t ch, vel; };
+extern QueueHandle_t servoQ;                        // core 1 -> servo task
+extern String   servoHost;                          // NVS "svh": an IP, or an mDNS name ("hexapod", "hexapod.local"); "" = off
+extern uint16_t servoPort;                          // NVS "svp"
+extern volatile bool servoReconf;                   // set after a host change: the task looks it up again
+extern volatile uint32_t servoSent, servoLost;      // sent by UDP / dropped (queue full, no WiFi, host not found)
+void   servoInit();                                 // setup(): queue + task (core 0)
+bool   servoHit(uint8_t ch, uint8_t vel);           // core 0 (test button); false when the queue is full
+void   servoSet(const String& host, uint16_t port); // core 0 (web): new host/port, looked up again on the next hit
+String servoJson();                                 // {"host","port","ip","found","sent","lost"}
+bool   saveServo();                                 // config.cpp: svh, svp
+
 // ---------------- calibration / tuning task (cal.cpp, core 0) ----------------
 enum : int { CAL_IDLE = 0, CAL_SWEEP = 1, CAL_TUNE = 2, CAL_PZSCAN = 3, CAL_WALK = 4 };
 struct Step { uint16_t us, peak; };

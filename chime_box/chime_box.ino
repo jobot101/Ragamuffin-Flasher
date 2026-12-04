@@ -22,6 +22,7 @@ void setup() {
   chimesToNet = xQueueCreate(32, sizeof(NoteMsg));
   loadCfg();      // NVS read only (no flash write): settings, outputs, patterns, pins
   showsInit();    // stored shows (FAT, read only) and their PSRAM play buffer
+  servoInit();    // servo shaker hits -> the servo board over WiFi (queue + core-0 task; no coil, no driver bus)
   coreSetup();    // everything off again: tester pin, every driver found (off-first init); then inputs and MIDI
   xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(uiTask,  "ui",  10240, nullptr, 1, nullptr, 0);

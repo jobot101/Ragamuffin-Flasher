@@ -16,3 +16,12 @@ Servo tester for the Freenove Big Hexapod servo board. Started 2026-11-29 on the
 ## PC controller (`controller/servo_controller.py`)
 - `python controller/servo_controller.py COM8` (default COM7), then http://127.0.0.1:8765. Needs pyserial.
 - Sliders for channels 0-2 only, kept to 1300-1700 us and slewed about 10 us every 50 ms. The first command to a channel is 1500 us.
+
+## Shakers for the beat box (added 2026-12-04)
+- The hall chimes BOX plays shaker servos in its stored shows. Show outputs **65-96 = servo channels 0-31**. At each hit the BOX sends one UDP datagram, `hit <ch> <vel>`, to this board on **port 47720** (`chime_box/servo.cpp`; the BOX finds it as `hexapod` by mDNS, set on the BOX with `/servo?host=`).
+- This board picks the motion per channel, saved in NVS `shk`/`cfg`. Set it on the page (Shaker box) or with `shaker <ch> <mode> <center> <width> <return ms>`:
+  - `0` **flip**: each hit swings to the other side, center ± width.
+  - `1` **shake**: out to center + width, back to center after the return time.
+  - `2` **velocity**: flip with the swing scaled by velocity (at least a third of the width).
+- Defaults: flip, center 1500, width 250, return 120 ms. A shaker goes limp 4 s after its last hit. `shakers` lists the settings and the hit count; `hit <ch> <vel>` tests one.
+- It must be on the same WiFi as the BOX (the hall WiFi): set it at `/wifi`. It is never wired onto the BOX's driver bus.
