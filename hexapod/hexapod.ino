@@ -54,9 +54,9 @@ WiFiUDP  udp;
 
 // Commands also come in on the S3's native USB port (USB Serial/JTAG), so a computer on that port can drive the
 // servos with no WiFi. Serial stays on UART0 (the CH343 "COM" port), as before.
-#if ARDUINO_USB_MODE && !ARDUINO_USB_CDC_ON_BOOT
+#if SOC_USB_SERIAL_JTAG_SUPPORTED && ARDUINO_USB_MODE && !ARDUINO_USB_CDC_ON_BOOT
 #define USB_CMDS 1
-#define UsbCmd HWCDCSerial
+HWCDC UsbCmd;                           // the core only makes HWCDCSerial when it is Serial, so make our own
 #endif
 
 void say(const char *fmt, ...) {
