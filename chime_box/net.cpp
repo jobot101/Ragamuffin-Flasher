@@ -19,9 +19,7 @@ const char* TOPIC_BASE  = "ragamuffin/hall/chimes";
 
 volatile bool apOn = false;   // own WiFi (AP_SSID) up
 
-// Round 2 helpers defined elsewhere but not in chimes.h yet (requested from the lead):
-bool savePinsR2(int midi, int btn, int sol, int inv, int pz, int pwr, const int ped[NUM_PEDALS],
-                const int pedInv[NUM_PEDALS]);      // config.cpp: every boot-only pin in one write
+// defined elsewhere but not in chimes.h:
 extern volatile int walkVel, walkGapMs;              // cal.cpp: the next walk's velocity and gap (ms)
 
 static WebServer server(80);
@@ -100,46 +98,24 @@ static bool wearFlag(int i) {
   return k && wearCount[i] >= k * 1000u;
 }
 
-// A pin with a job other than piezo (the piezo scan skips it): MIDI, button, tester, 24 V sense, pedals.
-static bool pinBusy(int p) {
-  if (p == cfg.midiPin || p == cfg.btnPin || p == cfg.solPin || p == cfg.pwrPin) return true;
-  for (int k = 0; k < NUM_PEDALS; k++) if (p == cfg.pedalPin[k]) return true;
-  return false;
-}
+// A pin with a job other than piezo (the piezo scan skips it): button, tester, 24 V sense.
+static bool pinBusy(int p) { return p == cfg.btnPin || p == cfg.solPin || p == cfg.pwrPin; }
 
-// Every boot-only pin checked together: MIDI 14 or 44; every other role -1 (off) or a header pin (the piezo an ADC
-// pin), and no pin used twice. True (and the reason in why) if something is wrong.
-static_assert(NUM_PEDALS == 4, "pin names below");
-static bool pinsProblem(int midi, int btn, int sol, int pz, int pwr, const int ped[NUM_PEDALS], char* why, size_t n) {
-  if (midi != 14 && midi != 44) { snprintf(why, n, "MIDI pin must be 14 or 44"); return true; }
-  static const char* const NM[4 + NUM_PEDALS] = {"button", "tester", "piezo", "power sense", "pedal 1", "pedal 2",
-                                                 "pedal 3", "pedal 4"};
-  const int pin[4 + NUM_PEDALS] = {btn, sol, pz, pwr, ped[0], ped[1], ped[2], ped[3]};
-  for (int a = 0; a < 4 + NUM_PEDALS; a++) {
+// Every boot-only pin checked together: every role -1 (off) or a header pin (the piezo an ADC pin), and no pin used
+// twice. True (and the reason in why) if something is wrong.
+static bool pinsProblem(int btn, int sol, int pz, int pwr, char* why, size_t n) {
+  static const char* const NM[4] = {"button", "tester", "piezo", "power sense"};
+  const int pin[4] = {btn, sol, pz, pwr};
+  for (int a = 0; a < 4; a++) {
     int p = pin[a];
     if (p == -1) continue;
     if (!hdrPin(p)) { snprintf(why, n, "%s pin %d not allowed", NM[a], p); return true; }
     if (a == 2 && !adcPin(p)) { snprintf(why, n, "piezo pin %d has no ADC (9-14 only)", p); return true; }
-    if (p == midi) { snprintf(why, n, "%s pin %d is the MIDI pin", NM[a], p); return true; }
     if (a >= 3 && p == 9) { snprintf(why, n, "%s can't use G9: the tester MOSFET is wired there", NM[a]); return true; }
     for (int b = 0; b < a; b++)
       if (pin[b] == p) { snprintf(why, n, "%s pin %d is already the %s pin", NM[a], p, NM[b]); return true; }
   }
   return false;
-}
-
-// Verna's prompt by key ("tune_on"), or by its number.
-static int vernaByKey(const char* k) {
-  if (!k || !*k) return -1;
-  for (int i = 0; i < V_COUNT; i++) if (VERNA[i].key && !strcmp(VERNA[i].key, k)) return i;
-  char* end = nullptr;
-  long v = strtol(k, &end, 10);
-  return (end != k && !*end && v >= 0 && v < V_COUNT) ? (int)v : -1;
-}
-
-static volatile bool calFullArmed = false;   // a sweep ran: the first min set for its output says V_CAL_FULL
-static void calFullCheck(int out) {          // out = 0-based output whose min was just set
-  if (calFullArmed && out == sweepOut && sweepN > 0) { calFullArmed = false; vernaSay(V_CAL_FULL); }
 }
 
 // ---------------- status ----------------
@@ -154,26 +130,28 @@ String statusJson() {
        FW_VERSION, (int)muted, (int)updating, cfg.supplyMa, (int)maOn, maxOnNow(), (unsigned)coilsOn,
        (unsigned)qn, (unsigned)qPeak);
   addf(s, "\"played\":%lu,\"dropped\":%lu,\"heatRefused\":%lu,\"faultRefused\":%lu,\"clamped\":%lu,\"panics\":%lu,"
-          "\"watchdog\":%lu,\"midi\":%lu,\"sustain\":%d,\"demo\":%d,",
+          "\"watchdog\":%lu,\"demo\":%d,",
        (unsigned long)nPlayed, (unsigned long)nDropped, (unsigned long)nHeat, (unsigned long)nFault,
-       (unsigned long)nClamped, (unsigned long)nPanics, (unsigned long)nWatchdog, (unsigned long)nMidi,
-       (int)sustain, (int)demoSong);
+       (unsigned long)nClamped, (unsigned long)nPanics, (unsigned long)nWatchdog,
+       (int)demoSong);
   s += "\"songs\":[";
   for (int k = 0; k < NUM_SONGS; k++) { if (k) s += ','; addStr(s, SONGS[k].name ? SONGS[k].name : ""); }
-  addf(s, "],\"seq\":{\"slot\":%d,\"step\":%d},\"last\":[%u,%u],\"hardCap\":%lu,\"stuck\":%u,",
-       (int)seqSlot, (int)seqStep, (unsigned)(lp >> 8), (unsigned)(lp & 255), (unsigned long)(HARD_CAP_US / 1000),
+  addf(s, "],\"seq\":{\"slot\":%d,\"step\":%d,\"next\":%d,\"bpm\":%d,\"adj\":%d,\"swa\":%d,\"fill\":%d,\"mute\":\"%08lx%08lx\"},\"last\":[%u,%u],\"hardCap\":%lu,\"stuck\":%u,",
+       (int)seqSlot, (int)seqStep, (int)seqNext, (int)seqBpmNow, (int)seqBpmAdj, (int)seqSwingAdj, (int)seqFill,
+       (unsigned long)(seqMuteOuts >> 32), (unsigned long)(seqMuteOuts & 0xFFFFFFFFUL), (unsigned)(lp >> 8), (unsigned)(lp & 255), (unsigned long)(HARD_CAP_US / 1000),
        (unsigned)stuckMask);
   // round 2
-  addf(s, "\"power\":{\"pin\":%d,\"ok\":%d,\"asks\":%lu},\"pedals\":[", cfg.pwrPin, (int)pwrState,
+  addf(s, "\"show\":{\"on\":%d,\"pos\":%lu,\"len\":%lu,\"name\":", (int)showOn, (unsigned long)showPosMs,
+       (unsigned long)showLen(showOn));
+  addStr(s, showName(showOn));
+  s += "},";
+  addf(s, "\"power\":{\"pin\":%d,\"ok\":%d,\"asks\":%lu},", cfg.pwrPin, (int)pwrState,
        (unsigned long)nNoPower);
-  for (int k = 0; k < NUM_PEDALS; k++)
-    addf(s, "%s{\"pin\":%d,\"act\":%u,\"out\":%u,\"inv\":%d,\"down\":%u}", k ? "," : "", cfg.pedalPin[k],
-         (unsigned)cfg.pedalAct[k], (unsigned)cfg.pedalOut[k] + 1, cfg.pedalInv[k], (unsigned)pedalDown[k]);
-  addf(s, "],\"rec\":{\"slot\":%d,\"state\":%d,\"notes\":%d},\"cur\":%d,", (int)recSlot, (int)recState,
+  addf(s, "\"rec\":{\"slot\":%d,\"state\":%d,\"notes\":%d},\"cur\":%d,", (int)recSlot, (int)recState,
        (int)recNotes, (int)curSlot);
-  int vp = vernaPlaying;
-  addf(s, "\"verna\":{\"on\":%d,\"vol\":%d,\"playing\":%d,\"key\":\"%s\",\"count\":%lu},", cfg.voice, cfg.voiceVol, vp,
-       (vp >= 0 && vp < V_COUNT && VERNA[vp].key) ? VERNA[vp].key : "", (unsigned long)vernaCount);
+  addf(s, "\"stream\":{\"state\":%d,\"id\":%u,\"buf\":%ld,\"fired\":%lu,\"late\":%lu,\"short\":%lu,\"pkts\":%lu},",
+       streamState(), (unsigned)streamId(), (long)streamBufMs(), (unsigned long)streamFired, (unsigned long)streamLate,
+       (unsigned long)streamUnder, (unsigned long)streamPkts);
   addf(s, "\"rev\":{\"outs\":%lu,\"pat\":[", (unsigned long)outsRev);
   for (int k = 0; k < SEQ_SLOTS; k++) addf(s, "%s%lu", k ? "," : "", (unsigned long)patRev[k]);
   s += "],\"dirty\":[";
@@ -207,13 +185,13 @@ String statusJson() {
   s += "],\"check\":[";
   for (int i = 0; i < MAX_OUT; i++) { if (i) s += ','; s += wearFlag(i) ? '1' : '0'; }
 
-  addf(s, "]},\"cfg\":{\"cap\":%.1f,\"supma\":%d,\"port\":%d,\"mch\":%d,\"gam\":%.2f,\"fold\":%d,\"lat\":%.1f,"
+  addf(s, "]},\"cfg\":{\"cap\":%.1f,\"supma\":%d,\"port\":%d,\"gam\":%.2f,\"fold\":%d,\"lat\":%.1f,"
           "\"solo\":%d,\"trig\":%d,",
-       cfg.capUs / 1000.0, cfg.supplyMa, cfg.portB, cfg.midiCh, (double)cfg.gamma, cfg.fold, cfg.latUs / 1000.0,
+       cfg.capUs / 1000.0, cfg.supplyMa, cfg.portB, (double)cfg.gamma, cfg.fold, cfg.latUs / 1000.0,
        cfg.solo, cfg.trig);
-  addf(s, "\"midip\":%d,\"btnp\":%d,\"solp\":%d,\"sinv\":%d,\"sms\":%d,\"pzp\":%d,",
-       cfg.midiPin, cfg.btnPin, cfg.solPin, cfg.solInv, cfg.solMs, cfg.pzPin);
-  addf(s, "\"pwrp\":%d,\"cc64\":%d,\"voice\":%d,\"vol\":%d},", cfg.pwrPin, cfg.cc64Act, cfg.voice, cfg.voiceVol);
+  addf(s, "\"btnp\":%d,\"solp\":%d,\"sinv\":%d,\"sms\":%d,\"pzp\":%d,",
+       cfg.btnPin, cfg.solPin, cfg.solInv, cfg.solMs, cfg.pzPin);
+  addf(s, "\"pwrp\":%d},", cfg.pwrPin);
 
   int cs = calState;
   char msg[sizeof(calMsg)];
@@ -238,7 +216,9 @@ String statusJson() {
   s += "],\"pk\":[";
   for (int k = 0; k < N_ADC; k++) addf(s, "%s%u", k ? "," : "", (unsigned)pzPeak[k]);
 
-  s += "]},\"log\":[";
+  addf(s, "]},\"mic\":{\"ok\":%d,\"lv\":%u,\"clips\":%lu", micReady() ? 1 : 0, (unsigned)micLevel(),
+       (unsigned long)micClipCount());
+  s += "},\"log\":[";
   uint32_t lc = logCount, first = lc > 10 ? lc - 10 : 0;
   for (uint32_t k = first; k < lc; k++) { if (k > first) s += ','; addStr(s, logLine(k).c_str()); }
 
@@ -307,16 +287,6 @@ static String metaJson() {
   for (int t = 0; t < NUM_TS; t++)
     addf(s, "%s{\"l\":\"%s\",\"beats\":%u,\"sub\":%u,\"steps\":%u}", t ? "," : "", TIME_SIGS[t].label,
          (unsigned)TIME_SIGS[t].beats, (unsigned)TIME_SIGS[t].sub, (unsigned)TIME_SIGS[t].steps);
-  s += "],\"acts\":[";
-  for (int a = 0; a < P_COUNT; a++) { if (a) s += ','; addStr(s, PEDAL_ACT_NAMES[a]); }
-  s += "],\"verna\":[";
-  for (int v = 0; v < V_COUNT; v++) {
-    s += v ? ",{\"k\":" : "{\"k\":";
-    addStr(s, VERNA[v].key ? VERNA[v].key : "");
-    s += ",\"t\":";
-    addStr(s, VERNA[v].text ? VERNA[v].text : "");
-    s += '}';
-  }
   s += "]}";
   return s;
 }
@@ -577,7 +547,8 @@ static bool askCore1(uint8_t kind, int want, volatile int* live) {
 }
 
 static void setupWeb() {
-  server.on("/", [] { server.send_P(200, "text/html", PAGE); });
+  server.on("/", [] { server.send_P(200, "text/html", SIMPLE_PAGE); });
+  server.on("/full", [] { server.send_P(200, "text/html", PAGE); });
   server.on("/setup", [] { server.sendHeader("Location", "/"); server.send(302, "text/plain", ""); });
   server.on("/status", [] { sendStatus(); });
   server.on("/state", [] { sendStatus(); });
@@ -606,6 +577,15 @@ static void setupWeb() {
     sendStatus();
   });
   server.on("/demo", [] { sendMsg(M_DEMO, (uint8_t)clampi(argI("n", 0), 0, NUM_SONGS), 0, 0); sendStatus(); });
+  server.on("/lights", [] {                  // b = brightness 0..255 (not saved), test=1 = colour sweep
+    if (server.hasArg("b")) lightsBright = (uint8_t)clampi(argI("b", 70), 0, 255);
+    if (server.hasArg("n")) saveLightsN(argI("n", 150));   // strip length on G39
+    if (server.hasArg("map")) lightsMap = (uint8_t)clampi(argI("map", 0), 0, 3);
+    if (server.hasArg("mode")) lightsMode = (uint8_t)clampi(argI("mode", 255), 0, 255);
+    if (server.hasArg("test") && argI("test", 0)) lightsTest = true;
+    server.send(200, "application/json", String("{\"b\":") + lightsBright + ",\"map\":" + lightsMap + ",\"mode\":" + lightsMode +
+                ",\"n\":" + lightsRingN + ",\"sent\":" + lightsSent + ",\"fail\":" + lightsFail + "}");
+  });
   server.on("/tap", [] { sendMsg(M_TAP, 0, 0, 0); sendStatus(); });
   server.on("/rescan", [] { sendMsg(M_RESCAN, 0, 0, 0); sendStatus(); });
 
@@ -620,7 +600,7 @@ static void setupWeb() {
     walkVel = toI(v, 20, 127);
     walkGapMs = toI(g, 250, 1500);
     bool ok = calStart(CAL_WALK, 0);
-    if (!ok) { walkVel = 100; walkGapMs = 450; }   // not started: the next walk (screen, pedal) keeps the defaults
+    if (!ok) { walkVel = 100; walkGapMs = 450; }   // not started: the next walk keeps the defaults
     sendStatus(ok ? 200 : 409);
   });
   server.on("/sweep", [] {
@@ -668,7 +648,6 @@ static void setupWeb() {
     outsEdited();
     if (!saveOuts()) { server.send(503, "text/plain", "set live, but not kept after a restart: save again"); return; }
     evlog("output %d saved: %s", o, outLabel(o - 1).c_str());
-    if (hMin) calFullCheck(o - 1);           // sweep coaching: "now tap where it stops getting louder"
     server.send(200, "application/json", outsJson());
   });
   // Calibrate's "Copy to all of this kind": one change, one NVS write (not one write per output).
@@ -693,7 +672,6 @@ static void setupWeb() {
     outsEdited();
     if (!saveOuts()) { server.send(503, "text/plain", "set live, but not kept after a restart: save again"); return; }
     evlog("calibration copied to %d outputs", count);
-    if (hm && sweepOut >= 0 && sweepOut < MAX_OUT && outs[sweepOut].kind == k) calFullCheck(sweepOut);
     server.send(200, "application/json", outsJson());
   });
   server.on("/outreset", [] {
@@ -722,26 +700,20 @@ static void setupWeb() {
     sendStatus();
   });
 
-  // ---- Verna ----
-  server.on("/say", [] {                    // l = prompt key (see /meta verna), for testing
-    int v = vernaByKey(server.arg("l").c_str());
-    if (v < 0) { bad("no such prompt"); return; }
-    vernaSay((uint8_t)v);                    // still rate-limited, and silent while the voice is off
-    sendStatus();
-  });
-  server.on("/voice", [] {                  // on = 0/1, vol = 0..100
-    double on = 0, vol = 0;
-    badKey[0] = 0;
-    bool hOn = numArg("on", on), hVol = numArg("vol", vol);
-    if (badArgs()) return;
-    if (hOn)  cfg.voice = on != 0 ? 1 : 0;
-    if (hVol) cfg.voiceVol = toI(vol, 0, 100);
-    if (!saveCfg()) { server.send(503, "text/plain", "set live, but not kept after a restart: save again"); return; }
-    sendStatus();
+  // ---- the BOX mics to the PC (note tests): on=1 [&ip=<pc, default: the asker>] [&port=47720] [&secs=900], on=0 stops ----
+  server.on("/mic", [] {
+    if (server.hasArg("on")) {
+      if (argI("on", 0)) {
+        IPAddress ip = server.client().remoteIP();
+        if (server.hasArg("ip") && !ip.fromString(server.arg("ip"))) { bad("ip: a dotted address"); return; }
+        micStreamStart((uint32_t)ip, (uint16_t)clampi(argI("port", 47720), 1, 65535), (uint32_t)clampi(argI("secs", 900), 5, 3600));
+      } else micStreamStop();
+    }
+    server.send(200, "application/json", micStreamJson());
   });
   server.on("/meta", [] { server.send(200, "application/json", metaJson()); });
 
-  // ---- presets, record, pedals ----
+  // ---- presets, record ----
   server.on("/presets", [] { server.send(200, "application/json", presetsJson()); });
   server.on("/preset", [] {                 // s = slot 0..3, p = preset 0..NUM_PRESETS-1 (index into /presets)
     int s = argSlot(), p = server.hasArg("p") ? argI("p", -1) : -1;
@@ -757,49 +729,6 @@ static void setupWeb() {
     if (s < 0 || s >= SEQ_SLOTS) { bad("no such slot"); return; }
     sendMsg(M_REC, (uint8_t)s, 0, 0);
     sendStatus();
-  });
-  // n = pedal 0..3. act (PedalAct) and out (1-based output a strike pedal strikes) are live; pin and inv (0 auto,
-  // 1 pressed HIGH, 2 pressed LOW) are boot-only: saved, then the board restarts, like /pins. press=1 runs the
-  // pedal's action now, as if pressed.
-  server.on("/pedal", [] {
-    int n = server.hasArg("n") && server.arg("n").length() ? argI("n", -1) : -1;
-    if (n < 0 || n >= NUM_PEDALS) { bad("no such pedal (n = 0..3)"); return; }
-    double pin = 0, act = 0, out = 0, inv = 0, press = 0;
-    badKey[0] = 0;
-    bool hP = numArg("pin", pin), hA = numArg("act", act), hO = numArg("out", out), hI = numArg("inv", inv);
-    bool hG = numArg("press", press);
-    if (badArgs()) return;
-    if (hA && (act < 0 || act >= (int)P_COUNT || act != floor(act))) { bad("no such pedal action (see /meta acts)"); return; }
-    if (hO && (out < 1 || out > MAX_OUT || out != floor(out))) { bad("no such output"); return; }
-    if (hI && inv != 0 && inv != 1 && inv != 2) { bad("inv: 0 auto, 1 pressed HIGH, 2 pressed LOW"); return; }
-    if (hP && pin != floor(pin)) { bad("pedal pin: a GPIO number, or -1 for none"); return; }
-    int newPin = hP ? (int)pin : cfg.pedalPin[n], newInv = hI ? (int)inv : cfg.pedalInv[n];
-    int newAct = hA ? (int)act : (int)cfg.pedalAct[n];
-    if (newAct == (int)P_PANIC && newInv == 0 && newPin >= 0) {
-      bad("a panic pedal needs its polarity set: pressed = HIGH (inv=1) or LOW (inv=2), not auto"); return;
-    }
-    bool pinChange = newPin != cfg.pedalPin[n] || newInv != cfg.pedalInv[n];
-    int ped[NUM_PEDALS], pinv[NUM_PEDALS];
-    for (int k = 0; k < NUM_PEDALS; k++) { ped[k] = cfg.pedalPin[k]; pinv[k] = cfg.pedalInv[k]; }
-    ped[n] = newPin; pinv[n] = newInv;
-    if (pinChange) {
-      char why[64] = "";
-      if (pinsProblem(cfg.midiPin, cfg.btnPin, cfg.solPin, cfg.pzPin, cfg.pwrPin, ped, why, sizeof(why))) { bad(why); return; }
-    }
-    if (hA || hO) {
-      if (hA) cfg.pedalAct[n] = (uint8_t)act;
-      if (hO) cfg.pedalOut[n] = (uint8_t)((int)out - 1);
-      if (!saveCfg()) { server.send(503, "text/plain", "set live, but not kept after a restart: save again"); return; }
-    }
-    if (hG && press != 0 && !pinChange) sendMsg(M_PEDAL, cfg.pedalAct[n], (uint8_t)n, 0);
-    if (!pinChange) { sendStatus(); return; }
-    requestPanic(true, "pedal pin saved");
-    if (!savePinsR2(cfg.midiPin, cfg.btnPin, cfg.solPin, cfg.solInv, cfg.pzPin, cfg.pwrPin, ped, pinv)) {
-      server.send(503, "text/plain", "pedal pin not saved, not restarting: try again"); return;
-    }
-    evlog("pedal %d: pin %d, polarity %d saved, restarting", n + 1, newPin, newInv);
-    sendStatus();
-    restartAfterReply();
   });
 
   // ---- sequencer patterns (s = slot 0..3; r = row 0..11; c = step 0..31) ----
@@ -865,7 +794,6 @@ static void setupWeb() {
     if (s < 0 || s >= SEQ_SLOTS) { bad("no such slot"); return; }
     if (!savePattern(s)) { server.send(503, "text/plain", "pattern not saved: try again"); return; }
     evlog("pattern %d saved", s + 1);
-    vernaSay(V_PATTERN_SAVED);
     server.send(200, "application/json", seqJson(s));
   });
   server.on("/seqplay", [] {
@@ -874,28 +802,79 @@ static void setupWeb() {
     sendMsg(M_SEQ, (uint8_t)s, 0, 0);
     sendStatus();
   });
-  server.on("/seqstop", [] { sendMsg(M_SEQ, SEQ_NONE, 0, 0); sendStatus(); });
+  server.on("/seqbuild", [] {               // intro: s = slot, per = passes a stage 1..8 (2), from = starting bpm (60),
+    int s = argSlot();                      // go=1 also unmutes (the page's Intro button: one press starts the show)
+    if (s < 0 || s >= SEQ_SLOTS) { bad("no such slot"); return; }
+    if (server.hasArg("go") && argI("go", 0) && muted) unmute("web intro");
+    sendMsg(M_SEQ, (uint8_t)s, (uint8_t)clampi(argI("per", 2), 1, 8), (uint32_t)clampi(argI("from", 60), 30, 240));
+    sendStatus();
+  });
+  server.on("/seqtempo", [] {               // live tempo offset, not saved: adj = -60..60 BPM, or d = change by
+    int a = server.hasArg("adj") ? argI("adj", 0) : seqBpmAdj + argI("d", 0);
+    seqBpmAdj = clampi(a, -60, 60);
+    sendStatus();
+  });
+  server.on("/seqswing", [] {               // live swing offset, not saved: adj = -50..50 %, or d = change by
+    int a = server.hasArg("adj") ? argI("adj", 0) : seqSwingAdj + argI("d", 0);
+    seqSwingAdj = clampi(a, -50, 50);
+    sendStatus();
+  });
+  server.on("/seqfill", [] {                // live: a fill at the end of this bar (only while a beat plays)
+    if (seqSlot >= 0 && seqFill == 0) seqFill = 1;
+    sendStatus();
+  });
+  server.on("/seqmute", [] {                // live, not saved: o = 1-based output, on = 1 leave out / 0 back in,
+    if (server.hasArg("clear")) seqMuteOuts = 0;   // no on = toggle; clear = everything back in
+    else {
+      int o = argI("o", 0) - 1;
+      if (o < 0 || o >= MAX_OUT) { bad("no such output"); return; }
+      uint64_t b = 1ULL << o;
+      bool on = server.hasArg("on") ? argI("on", 0) != 0 : !(seqMuteOuts & b);
+      if (on) seqMuteOuts |= b; else seqMuteOuts &= ~b;
+    }
+    sendStatus();
+  });
+  server.on("/seqstop", [] { sendMsg(M_SEQ, SEQ_NONE, 0, 0); showStop(); sendStatus(); });   // STOP stops a show too
+
+  // ---- shows: whole songs on the FAT partition (show.cpp) ----
+  // POST /song?name=Backyard%20Show, body text/plain: "<ms> <output> <velocity> [<exact pulse ms>]" per line
+  server.on("/song", HTTP_POST, [] {
+    if (!server.hasArg("plain")) { bad("send the hits as a text/plain body"); return; }
+    char why[96] = "";
+    const String& b = server.arg("plain");
+    int s = showSave(server.arg("name").c_str(), b.c_str(), b.length(), why, sizeof why);
+    if (s < 0) { server.send(strstr(why, "stop") || strstr(why, "quiet") ? 409 : 400, "text/plain", why); return; }
+    server.send(200, "application/json", showsJson());
+  });
+  server.on("/songs", [] { server.send(200, "application/json", showsJson()); });
+  auto showArg = [] { return server.hasArg("i") ? argI("i", -1) : showFind(server.arg("name").c_str()); };
+  server.on("/song/play", [showArg] {
+    char why[96] = "";
+    if (!showPlay(showArg(), why, sizeof why)) { server.send(409, "text/plain", why); return; }
+    server.send(200, "application/json", showsJson());
+  });
+  server.on("/song/stop", [] { showStop(); server.send(200, "application/json", showsJson()); });
+  server.on("/song/delete", [showArg] {
+    char why[96] = "";
+    if (!showDelete(showArg(), why, sizeof why)) { server.send(409, "text/plain", why); return; }
+    server.send(200, "application/json", showsJson());
+  });
 
   // ---- settings ----
   server.on("/set", [] {
     // parse every field first: a bad one changes nothing; a blank one leaves that setting as it is
-    double cap = 0, sup = 0, mch = 0, gam = 0, fold = 0, lat = 0, solo = 0, sms = 0, port = 0, trig = 0;
-    double cc64 = 0, voice = 0, vol = 0, cur = 0;
+    double cap = 0, sup = 0, gam = 0, fold = 0, lat = 0, solo = 0, sms = 0, port = 0, trig = 0;
+    double cur = 0;
     badKey[0] = 0;
-    bool hCap = numArg("cap", cap), hSup = numArg("supma", sup), hMch = numArg("mch", mch), hGam = numArg("gam", gam);
+    bool hCap = numArg("cap", cap), hSup = numArg("supma", sup), hGam = numArg("gam", gam);
     bool hFold = numArg("fold", fold), hLat = numArg("lat", lat), hSolo = numArg("solo", solo), hSms = numArg("sms", sms);
     bool hPort = numArg("port", port), hTrig = numArg("trig", trig);
-    bool hCc = numArg("cc64", cc64), hVoice = numArg("voice", voice), hVol = numArg("vol", vol), hCur = numArg("cur", cur);
+    bool hCur = numArg("cur", cur);
     if (badArgs()) return;
-    if (hCc && (cc64 < 0 || cc64 >= (int)P_COUNT || cc64 != floor(cc64))) { bad("cc64: no such pedal action (see /meta acts)"); return; }
     if (hCur && (cur < 0 || cur >= SEQ_SLOTS || cur != floor(cur))) { bad("cur: a slot 0..3"); return; }
-    if (hCc)    cfg.cc64Act  = (int)cc64;
-    if (hVoice) cfg.voice    = voice != 0 ? 1 : 0;
-    if (hVol)   cfg.voiceVol = toI(vol, 0, 100);
     if (hCur)   curSlot      = (int)cur;
     if (hCap)  cfg.capUs    = (int)msToUs((float)cap, 3000, HARD_CAP_US);
     if (hSup)  cfg.supplyMa = toI(sup, 100, 20000);
-    if (hMch)  cfg.midiCh   = toI(mch, 0, 16);
     if (hGam && gam >= 0.3 && gam <= 4.0) cfg.gamma = (float)gam;
     if (hFold) cfg.fold  = fold != 0 ? 1 : 0;
     if (hLat)  cfg.latUs = (int)lround((lat > 0 ? (lat > 30 ? 30 : lat) : 0) * 1000.0);
@@ -913,16 +892,15 @@ static void setupWeb() {
   });
 
   server.on("/pins", [] {                   // applied at boot only; checked like loadCfg, then saved and restarted
-    int midi = argI("midi", cfg.midiPin), btn = argI("btn", cfg.btnPin), sol = argI("sol", cfg.solPin);
+    int btn = argI("btn", cfg.btnPin), sol = argI("sol", cfg.solPin);
     int inv = argI("inv", cfg.solInv) ? 1 : 0, pz = argI("pz", cfg.pzPin), pwr = argI("pwr", cfg.pwrPin);
     char why[64] = "";
-    // checked against every role, the pedals too (they keep their pins; /pedal changes those)
-    if (pinsProblem(midi, btn, sol, pz, pwr, cfg.pedalPin, why, sizeof(why))) { bad(why); return; }
+    if (pinsProblem(btn, sol, pz, pwr, why, sizeof(why))) { bad(why); return; }
     requestPanic(true, "pins saved");
-    if (!savePinsR2(midi, btn, sol, inv, pz, pwr, cfg.pedalPin, cfg.pedalInv)) {
+    if (!savePins(btn, sol, inv, pz, pwr)) {
       server.send(503, "text/plain", "pins not saved, not restarting: try again"); return;
     }
-    evlog("pins saved (MIDI %d, button %d, tester %d%s, piezo %d, 24 V sense %d), restarting", midi, btn, sol,
+    evlog("pins saved (button %d, tester %d%s, piezo %d, 24 V sense %d), restarting", btn, sol,
           inv ? " inv" : "", pz, pwr);
     sendStatus();
     restartAfterReply();                    // muted, wear kept, held: nothing is on, or can go on, as it restarts
@@ -1010,11 +988,6 @@ static void setupWeb() {
       updating = true;
       calAbort = true;
       requestPanic(true, "update");
-      if (cfg.voice) {                       // "Updating the chimes": let it play out before flash gets busy
-        vernaSay(V_UPDATING);
-        uint32_t t0 = millis();
-        while (millis() - t0 < 2500 && (vernaPlaying == V_UPDATING || millis() - t0 < 400)) delay(10);
-      }
       if (wearDirty) saveWear();             // the lifetime counts survive the update
       if (otaHeld) releaseCoils();           // a restarted upload: one hold per upload
       otaHeld = holdCoils(HOLD_WAIT_MS);
@@ -1045,14 +1018,14 @@ static void help() {
     "  scan                 rescan the driver boards\n"
     "  fire <ms> [out]      one exact strike (default output 1), clamped to its cap\n"
     "  out <n> [vel]        strike output n (alias: tube)\n"
-    "  n <note> [vel]       play a MIDI note\n"
+    "  n <note> [vel]       play a note (MIDI note number)\n"
     "  sweep <n>            calibration sweep of output n\n"
     "  walk [vel] [gap]     strike every output in turn (vel 20-127, gap 250-1500 ms)\n"
     "  demo <1-3|0>         demo song, 0 = stop\n"
     "  seq <1-4|0>          play a pattern, 0 = stop\n"
-    "  rec <1-4|0>          MIDI record into a pattern, 0 = stop\n"
+    "  show <1-16|0>        play a stored show (whole song), 0 = stop; shows = list\n"
+    "  rec <1-4|0>          record notes into a pattern, 0 = stop\n"
     "  preset <slot> <n>    load world-rhythm preset n (1-based) into pattern 1-4 (not saved)\n"
-    "  say <key>            play one of Verna's prompts (e.g. ready, tune_on)\n"
     "  tap                  tester tap\n"
     "  panic | mute 1 | unmute\n"
     "  status               status JSON\n"
@@ -1092,6 +1065,14 @@ static void command(String l) {
     sendMsg(M_RESCAN, 0, 0, 0);
     vTaskDelay(pdMS_TO_TICKS(100));
     printBoards();
+  } else if (c == "show") {
+    int k = a1 ? atoi(a1) : 0;
+    if (k <= 0) { showStop(); Serial.println("show stopped"); return; }
+    char why[96] = "";
+    if (showPlay(k - 1, why, sizeof why)) Serial.printf("playing show %d %s\n", k, showName(k - 1));
+    else Serial.println(why);
+  } else if (c == "shows") {
+    Serial.println(showsJson());
   } else if (c == "fire") {
     if (!a1) { Serial.println("fire <ms> [out]"); return; }
     int o = a2 ? atoi(a2) : 1;
@@ -1127,15 +1108,6 @@ static void command(String l) {
     if (recState != 0 && recSlot == s - 1) { Serial.println("that pattern is recording: stop it first"); return; }
     loadPreset(s - 1, p - 1);
     Serial.printf("pattern %d: %s (not saved)\n", s, PRESETS[p - 1].name);
-  } else if (c == "say") {
-    int v = vernaByKey(a1);
-    if (v < 0) {
-      Serial.print("say <key>:");
-      for (int k = 0; k < V_COUNT; k++) Serial.printf(" %s", VERNA[k].key);
-      Serial.println();
-      return;
-    }
-    vernaSay((uint8_t)v);
   } else if (c == "demo") {
     sendMsg(M_DEMO, (uint8_t)clampi(a1 ? atoi(a1) : 0, 0, NUM_SONGS), 0, 0);
   } else if (c == "seq") {
@@ -1182,7 +1154,6 @@ static void round2Service(uint32_t ms) {
   static bool first = true;
   static uint32_t lastWearSave = 0, seenPanics = 0;
   if (first) { first = false; lastWearSave = ms; seenPanics = nPanics; }
-  if (calState == CAL_SWEEP) calFullArmed = true;     // a sweep is (re)running: coach its min once more
   // Wear counts: on a muting panic, and every 10 minutes while they've changed.
   uint32_t np = nPanics;
   if (np != seenPanics) {
@@ -1190,20 +1161,19 @@ static void round2Service(uint32_t ms) {
     if (muted && wearDirty && !updating) { saveWear(); lastWearSave = ms; }
   }
   if (wearDirty && !updating && ms - lastWearSave >= 600000UL) { lastWearSave = ms; saveWear(); }
-  // A finished MIDI take (core 1 set recState 3): keep it, then tell the player.
+  // A finished take (core 1 set recState 3): keep it.
   if (recState == 3) {
     int s = recSlot, n = recNotes;
     if (n > 0 && s >= 0 && s < SEQ_SLOTS) {
-      if (savePattern(s)) { evlog("recording kept in pattern %d (%d notes)", s + 1, n); vernaSay(V_REC_SAVED); }
+      if (savePattern(s)) { evlog("recording kept in pattern %d (%d notes)", s + 1, n); }
       else evlog("recording in pattern %d NOT saved: press Save", s + 1);
     } else {
       evlog("recording stopped, nothing played");
-      vernaSay(V_REC_STOP);
     }
     recSlot = -1;
     recState = 0;
   }
-  // curSlot changes on core 1 too (pedals): keep it in NVS "cur", 5 s after the last change, through the held save.
+  // curSlot: keep it in NVS "cur", 5 s after the last change, through the held save.
   static int savedCur = -1, lastCur = -1;
   static uint32_t curChangedAt = 0;
   int cur = curSlot;
@@ -1231,6 +1201,7 @@ void netTask(void*) {
   if (MDNS.begin(DEVICE_NAME)) MDNS.addService("http", "tcp", 80);
   mqttMux = xSemaphoreCreateMutex();
   setupWeb();
+  streamBegin();                         // PC music on the speaker (UDP), strikes on its clock
   xTaskCreatePinnedToCore(mqttTask, "mqtt", 6144, nullptr, 1, nullptr, 0);
   nvsTidy();                             // core 1 is running by now, so its flash-write hold works
 

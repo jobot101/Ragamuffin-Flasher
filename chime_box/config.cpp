@@ -4,6 +4,12 @@
 // A flash write stalls core 1, so a coil on at that moment would stay on; if core 1 doesn't go quiet in time the
 // save is aborted and logged, never written anyway. Everything read back is clamped, so a bad value can't reach a coil.
 #include "chimes.h"
+#include <FFat.h>
+
+// Patterns live as files /patN.bin on the FAT partition (2026-11-23: 12 slots no longer fit in NVS's 20 KB).
+// A pattern still only in NVS is read from there at boot; its first save moves it to a file and frees the NVS key.
+static bool fatOk = false;
+static void patPath(char* p, size_t n, int s) { snprintf(p, n, "/pat%d.bin", s); }
 
 // ---------------- the globals this file owns ----------------
 Cfg cfg;
@@ -24,8 +30,6 @@ const TimeSig TIME_SIGS[NUM_TS] = {
   {"4/4", 4, 4, 16}, {"3/4", 3, 4, 12}, {"6/8", 2, 6, 12}, {"5/4", 5, 4, 20},
   {"7/8", 7, 2, 14}, {"9/8", 3, 6, 18}, {"12/8", 4, 6, 24},
 };
-const char* const PEDAL_ACT_NAMES[P_COUNT] = {"none", "play/stop", "next pattern", "prev pattern", "tap tempo",
-                                              "record", "strike", "panic"};
 
 // The round-1 layouts of the "outs" and "pat0..3" blobs, so a board updated from round 1 keeps what the owner saved.
 struct OutCfgV1 {
@@ -43,10 +47,6 @@ static_assert(sizeof(OutCfgV1) == 22, "round-1 OutCfg was 22 bytes");
 static_assert(sizeof(PatternV1) == 12 + 4 + SEQ_ROWS + SEQ_ROWS * SEQ_STEPS, "round-1 Pattern layout");
 static_assert(sizeof(OutCfg) != sizeof(OutCfgV1) && sizeof(Pattern) != sizeof(PatternV1),
               "the blob size tells the layouts apart");
-
-// Round 2: every boot-only pin in one write. Not in chimes.h yet (requested); net.cpp declares it the same way.
-bool savePinsR2(int midi, int btn, int sol, int inv, int pz, int pwr, const int ped[NUM_PEDALS],
-                const int pedInv[NUM_PEDALS]);
 
 static Preferences prefs;
 static SemaphoreHandle_t prefsMux = nullptr;   // made in loadCfg, which runs first, before any task
@@ -137,19 +137,11 @@ static bool putBlob(const char* k, const void* p, size_t n) {
 static void clampCfg() {          // the live settings core 0 may change (port and trig belong to core 1)
   cfg.capUs    = constrain(cfg.capUs, 3000, (int)HARD_CAP_US);
   cfg.supplyMa = constrain(cfg.supplyMa, 100, 20000);
-  cfg.midiCh   = constrain(cfg.midiCh, 0, 16);
   if (!(cfg.gamma >= 0.3f && cfg.gamma <= 4.0f)) cfg.gamma = 1.6f;   // also catches NaN
   cfg.fold     = cfg.fold ? 1 : 0;
   cfg.latUs    = constrain(cfg.latUs, 0, 30000);
   cfg.solo     = constrain(cfg.solo, 0, (int)MAX_OUT);
   cfg.solMs    = constrain(cfg.solMs, SOL_MS_MIN, SOL_MS_MAX);
-  cfg.voice    = cfg.voice ? 1 : 0;
-  cfg.voiceVol = constrain(cfg.voiceVol, 0, 100);
-  cfg.cc64Act  = constrain(cfg.cc64Act, 0, (int)P_COUNT - 1);
-  for (int k = 0; k < NUM_PEDALS; k++) {
-    if (cfg.pedalAct[k] >= P_COUNT) cfg.pedalAct[k] = P_NONE;
-    if (cfg.pedalOut[k] >= MAX_OUT) cfg.pedalOut[k] = 0;
-  }
   if (curSlot < 0 || curSlot >= SEQ_SLOTS) curSlot = 0;
 }
 
@@ -187,52 +179,26 @@ static void clampPattern(Pattern& p) {
 bool hdrPin(int p) { for (int i = 0; i < N_HDR; i++) if (HDR_PINS[i] == p) return true; return false; }
 bool adcPin(int p) { for (int i = 0; i < N_ADC; i++) if (ADC_PINS[i] == p) return true; return false; }
 
-// One job per header pin, decided in this order: tester, MIDI, button, piezo. The tester comes first because its
-// pin may be wired to a MOSFET gate: a later role there would put a pull-up (button) or the UART RX pull-up (MIDI)
-// on that gate and hold the solenoid on. So an old 'spin' of 10 or 14 (the one-solenoid firmware allowed both)
-// keeps the tester, and the new default button G10 / MIDI G14 gives way. A clash or a pin that isn't allowed turns
-// the later role off (MIDI moves to its other pin instead), and it is logged.
-// A pin an earlier role already holds: tester, MIDI, button, piezo; for pedal k (>= 0) also the power sense pin and
-// pedals 0..k-1. -1 never matches (p >= 0 here).
-static bool pinHeld(int p, int pedal) {
-  if (p == cfg.solPin || p == cfg.midiPin || p == cfg.btnPin || p == cfg.pzPin) return true;
-  if (pedal < 0) return false;
-  if (p == cfg.pwrPin) return true;
-  for (int k = 0; k < pedal && k < NUM_PEDALS; k++) if (p == cfg.pedalPin[k]) return true;
-  return false;
-}
-
+// One job per header pin, decided in this order: tester, button, piezo, power sense. The tester comes first because
+// its pin may be wired to a MOSFET gate: a later role there would put a pull-up on that gate and hold the solenoid on.
+// A clash or a pin that isn't allowed turns the later role off, and it is logged.
 static void checkPins() {
   if (cfg.solPin < -1) cfg.solPin = -1;
   if (cfg.btnPin < -1) cfg.btnPin = -1;
   if (cfg.pzPin < -1)  cfg.pzPin = -1;
   if (cfg.solPin >= 0 && !hdrPin(cfg.solPin)) { evlog("tester pin %d not allowed, tester off", cfg.solPin); cfg.solPin = -1; }
-  if (cfg.midiPin != 14 && cfg.midiPin != 44) { evlog("MIDI pin %d not allowed, using 14", cfg.midiPin); cfg.midiPin = 14; }
-  if (cfg.midiPin == cfg.solPin) {
-    int other = cfg.midiPin == 14 ? 44 : 14;
-    evlog("MIDI pin %d is the tester pin, MIDI on %d", cfg.midiPin, other);
-    cfg.midiPin = other;
-  }
-  if (cfg.btnPin >= 0 && (!hdrPin(cfg.btnPin) || cfg.btnPin == cfg.midiPin || cfg.btnPin == cfg.solPin)) {
+  if (cfg.btnPin >= 0 && (!hdrPin(cfg.btnPin) || cfg.btnPin == cfg.solPin)) {
     evlog("button pin %d not allowed or in use, button off", cfg.btnPin); cfg.btnPin = -1;
   }
-  if (cfg.pzPin >= 0 && (!adcPin(cfg.pzPin) || cfg.pzPin == cfg.midiPin || cfg.pzPin == cfg.btnPin ||
-                         cfg.pzPin == cfg.solPin)) {
+  if (cfg.pzPin >= 0 && (!adcPin(cfg.pzPin) || cfg.pzPin == cfg.btnPin || cfg.pzPin == cfg.solPin)) {
     evlog("piezo pin %d not allowed or in use, piezo off", cfg.pzPin); cfg.pzPin = -1;
   }
   cfg.solInv = cfg.solInv ? 1 : 0;
-  // Round 2, after the four above: the 24 V sense pin, then the foot pedals in order. Each must be a header pin
-  // no earlier role holds (pedals also never share a pin with each other); otherwise that one is turned off.
   if (cfg.pwrPin < -1) cfg.pwrPin = -1;
   // never G9: the tester MOSFET may still be wired there even with the tester off, and a pull-up would hold it on
-  if (cfg.pwrPin >= 0 && (!hdrPin(cfg.pwrPin) || cfg.pwrPin == 9 || pinHeld(cfg.pwrPin, -1))) {
+  if (cfg.pwrPin >= 0 && (!hdrPin(cfg.pwrPin) || cfg.pwrPin == 9 || cfg.pwrPin == cfg.solPin || cfg.pwrPin == cfg.btnPin ||
+                          cfg.pwrPin == cfg.pzPin)) {
     evlog("power sense pin %d not allowed or in use, power sense off", cfg.pwrPin); cfg.pwrPin = -1;
-  }
-  for (int k = 0; k < NUM_PEDALS; k++) {
-    int& p = cfg.pedalPin[k];
-    if (p < -1) p = -1;
-    if (p >= 0 && (!hdrPin(p) || p == 9 || pinHeld(p, k))) { evlog("pedal %d pin %d not allowed or in use, pedal off", k + 1, p); p = -1; }
-    cfg.pedalInv[k] = constrain(cfg.pedalInv[k], 0, 2);
   }
 }
 
@@ -389,31 +355,20 @@ void loadCfg() {
   cfg.capUs    = gInt("cap", cfg.capUs);
   cfg.supplyMa = gInt("supma", cfg.supplyMa);
   cfg.portB    = gInt("port", cfg.portB) ? 1 : 0;
-  cfg.midiCh   = gInt("mch", cfg.midiCh);
   cfg.gamma    = gFloat("gam", cfg.gamma);
   cfg.fold     = gInt("fold", cfg.fold);
   cfg.latUs    = gInt("lat", cfg.latUs);
   cfg.solo     = gInt("solo", cfg.solo);
   cfg.trig     = gInt("trig", cfg.trig) ? 1 : 0;
   cfg.solMs    = gInt("sms", cfg.solMs);
-  cfg.midiPin  = gInt("midip", cfg.midiPin);
   cfg.btnPin   = gInt("btnp", cfg.btnPin);
   cfg.solPin   = gInt("spin", cfg.solPin);
   cfg.solInv   = prefs.isKey("sinv") ? prefs.getBool("sinv", false) : cfg.solInv;
   cfg.pzPin    = gInt("pzpin", cfg.pzPin);
   // round 2
-  cfg.voice    = gInt("voice", cfg.voice);
-  cfg.voiceVol = gInt("vvol", cfg.voiceVol);
-  cfg.cc64Act  = gInt("cc64a", cfg.cc64Act);
   cfg.pwrPin   = gInt("pwrp", cfg.pwrPin);
-  for (int k = 0; k < NUM_PEDALS; k++) {
-    char key[8];
-    snprintf(key, sizeof(key), "ped%d", k); cfg.pedalPin[k] = gInt(key, cfg.pedalPin[k]);
-    snprintf(key, sizeof(key), "pda%d", k); cfg.pedalAct[k] = (uint8_t)constrain(gInt(key, cfg.pedalAct[k]), 0, (int)P_COUNT - 1);
-    snprintf(key, sizeof(key), "pdo%d", k); cfg.pedalOut[k] = (uint8_t)constrain(gInt(key, cfg.pedalOut[k]), 0, (int)MAX_OUT - 1);
-    snprintf(key, sizeof(key), "pdi%d", k); cfg.pedalInv[k] = gInt(key, cfg.pedalInv[k]);
-  }
   curSlot = gInt("cur", 0);
+  lightsRingN = (uint16_t)constrain(gInt("lrn", 150), 1, 2400);
 
   size_t on = prefs.getBytesLength("outs");
   if (on == sizeof(outs)) prefs.getBytes("outs", outs, sizeof(outs));
@@ -433,6 +388,18 @@ void loadCfg() {
       patternDefaults(s);
       if (pn) evlog("NVS: pattern %d blob is %u bytes, not a known layout: defaults", s + 1, (unsigned)pn);
     }
+  }
+
+  fatOk = FFat.begin(false) || FFat.begin(true);   // mount; format only if it was never formatted
+  if (!fatOk) evlog("FAT: not mounted, patterns stay in NVS");
+  for (int s = 0; s < SEQ_SLOTS && fatOk; s++) {
+    char fp[16]; patPath(fp, sizeof fp, s);
+    if (!FFat.exists(fp)) continue;
+    File f = FFat.open(fp, "r");
+    if (!f) continue;
+    if (f.size() == sizeof(Pattern)) f.read((uint8_t*)&pats[s], sizeof(Pattern));
+    else evlog("FAT: %s is %u bytes, not a pattern: ignored", fp, (unsigned)f.size());
+    f.close();
   }
 
   if (prefs.getBytesLength("wear") == sizeof(uint32_t) * MAX_OUT) {   // lifetime strikes per output
@@ -473,45 +440,25 @@ bool saveCfg() {
   prefs.putInt("cap", cfg.capUs);
   prefs.putInt("supma", cfg.supplyMa);
   prefs.putInt("port", cfg.portB ? 1 : 0);
-  prefs.putInt("mch", cfg.midiCh);
   prefs.putFloat("gam", cfg.gamma);
   prefs.putInt("fold", cfg.fold);
   prefs.putInt("lat", cfg.latUs);
   prefs.putInt("solo", cfg.solo);
   prefs.putInt("trig", cfg.trig ? 1 : 0);
   prefs.putInt("sms", cfg.solMs);
-  prefs.putInt("voice", cfg.voice);
-  prefs.putInt("vvol", cfg.voiceVol);
-  prefs.putInt("cc64a", cfg.cc64Act);
-  for (int k = 0; k < NUM_PEDALS; k++) {
-    char key[8];
-    snprintf(key, sizeof(key), "pda%d", k); prefs.putInt(key, cfg.pedalAct[k]);
-    snprintf(key, sizeof(key), "pdo%d", k); prefs.putInt(key, cfg.pedalOut[k]);
-  }
   prefs.putInt("cur", curSlot);
   endWrite();
   return true;
 }
 
-bool savePins(int midi, int btn, int sol, int inv, int pz) {   // the round-2 pins stay as they are
-  return savePinsR2(midi, btn, sol, inv, pz, cfg.pwrPin, cfg.pedalPin, cfg.pedalInv);
-}
-
 // Every boot-only pin in one write (validated by the caller; applied at the next boot, and loadCfg checks again).
-bool savePinsR2(int midi, int btn, int sol, int inv, int pz, int pwr, const int ped[NUM_PEDALS],
-                const int pedInv[NUM_PEDALS]) {
+bool savePins(int btn, int sol, int inv, int pz, int pwr) {
   if (!beginWrite()) return false;
-  prefs.putInt("midip", midi);
   prefs.putInt("btnp", btn);
   prefs.putInt("spin", sol);
   prefs.putBool("sinv", inv != 0);
   prefs.putInt("pzpin", pz);
   prefs.putInt("pwrp", pwr);
-  for (int k = 0; k < NUM_PEDALS; k++) {
-    char key[8];
-    snprintf(key, sizeof(key), "ped%d", k); prefs.putInt(key, ped[k]);
-    snprintf(key, sizeof(key), "pdi%d", k); prefs.putInt(key, constrain(pedInv[k], 0, 2));
-  }
   endWrite();
   return true;
 }
@@ -536,6 +483,14 @@ bool saveOuts() {
   return ok;
 }
 
+bool saveLightsN(int n) {
+  lightsRingN = (uint16_t)constrain(n, 1, 2400);
+  if (!beginWrite()) return false;
+  bool ok = prefs.putInt("lrn", lightsRingN) > 0;
+  endWrite();
+  return ok;
+}
+
 bool savePattern(int slot) {
   if (slot < 0 || slot >= SEQ_SLOTS) return false;
   clampPattern(pats[slot]);
@@ -543,7 +498,18 @@ bool savePattern(int slot) {
   snprintf(k, sizeof(k), "pat%d", slot);
   patDirty[slot] = false;          // cleared first: an edit during the write marks it dirty again
   if (!beginWrite()) { patDirty[slot] = true; return false; }
-  bool ok = putBlob(k, &pats[slot], sizeof(Pattern));
+  bool ok = false;
+  if (fatOk) {                     // a file on the FAT partition; then the old NVS copy is freed
+    char fp[16], tp[16]; patPath(fp, sizeof fp, slot); snprintf(tp, sizeof tp, "/pat%d.new", slot);
+    File f = FFat.open(tp, "w");
+    if (f) {
+      ok = f.write((const uint8_t*)&pats[slot], sizeof(Pattern)) == sizeof(Pattern);
+      f.close();
+      if (ok) { if (FFat.exists(fp)) FFat.remove(fp); ok = FFat.rename(tp, fp); }
+    }
+    if (ok && prefs.isKey(k)) prefs.remove(k);
+    if (!ok) evlog("FAT: pattern %d not saved", slot + 1);
+  } else ok = putBlob(k, &pats[slot], sizeof(Pattern));
   endWrite();
   if (!ok) patDirty[slot] = true;
   return ok;

@@ -17,10 +17,10 @@ volatile float    heat[MAX_OUT];
 volatile uint32_t strikes[MAX_OUT], refusedAt[MAX_OUT];
 volatile uint8_t  qn = 0, qPeak = 0, coilsOn = 0;
 volatile int      maOn = 0;
-volatile uint32_t nPlayed = 0, nDropped = 0, nHeat = 0, nFault = 0, nClamped = 0, nPanics = 0, nWatchdog = 0, nMidi = 0;
+volatile uint32_t nPlayed = 0, nDropped = 0, nHeat = 0, nFault = 0, nClamped = 0, nPanics = 0, nWatchdog = 0;
 volatile uint16_t lastPlayed = 0;
 volatile uint32_t lastPlayedMs = 0;
-volatile bool     muted = false, updating = false, sustain = false;
+volatile bool     muted = false, updating = false;
 volatile uint8_t  panicReq = 0;
 const char* volatile panicSrc = "";
 volatile uint32_t solTaps = 0;
@@ -28,7 +28,18 @@ volatile uint8_t  stuckMask = 0;
 static volatile uint32_t lastPanicMs = 0;   // millis() of the last panic from any source (button hold rule)
 volatile int      demoSong = 0;
 volatile int      seqSlot = -1;
+ShowEv*           showBuf = nullptr;
+volatile uint32_t showN = 0, showPosMs = 0;
+volatile bool     showReady = false;
+volatile int      showOn = -1;
 volatile int      seqStep = 0;
+volatile int      seqNext = -1;   // queued beat change: switch at the end of the bar, keeping the beat
+volatile int      seqBpmAdj = 0;
+volatile int      seqSwingAdj = 0;
+volatile int      seqBpmNow = 0;
+volatile uint64_t seqMuteOuts = 0;
+volatile int      seqFill = 0;
+static int        fillIdx = 0;
 volatile uint32_t logCount = 0;
 // round 2 (ROUND2.md)
 volatile int      pwrState = -1;            // -1 no sense pin, 0 no 24 V, 1 24 V present
@@ -36,7 +47,6 @@ volatile uint32_t nNoPower = 0;
 volatile uint32_t wearCount[MAX_OUT];       // loaded by loadCfg() before coreSetup(); never zeroed here
 volatile bool     wearDirty = false;
 volatile int      recSlot = -1, recState = 0, recNotes = 0;
-volatile uint8_t  pedalDown[NUM_PEDALS];
 volatile int      curSlot = 0;              // loadCfg() may set it from NVS "cur"; clamped in coreSetup()
 
 bool wearCheck(int i) {
@@ -228,8 +238,6 @@ String outLabel(int i) {
 static const uint8_t R_IODIRA = 0x00, R_IODIRB = 0x01, R_GPPUA = 0x0C, R_GPPUB = 0x0D, R_GPIOB = 0x13,
                      R_OLATA = 0x14, R_OLATB = 0x15;
 
-static HardwareSerial MidiSerial(1);
-
 static uint8_t  olat[MAX_BOARDS], olatSent[MAX_BOARDS];   // wanted / last written output latch per board
 static bool     portBNow = false;                         // output port the boards were set up for
 static bool     onFlag[MAX_OUT];
@@ -246,29 +254,19 @@ static int  tPin = -1;           // tester GPIO, fixed at boot
 static bool tInv = false, tOn = false;
 static uint32_t tOnAt = 0, tOffAt = 0;
 
-static bool     midiOn = false;
 static uint32_t lastPass = 0;
 static bool     muteEdge = false;  // last seen (muted || updating)
 static bool     stuckNew = false;  // a board just became stuck: panic and mute at the next safe point
 
 static uint32_t lgClamp = 0, lgStale = 0, lgFull = 0, lgHeat = 0, lgFault = 0, lgBudget = 0, lgGone = 0, lgHold = 0;
-static uint32_t lgPower = 0, lgRec = 0, sayMidiMute = 0;
+static uint32_t lgPower = 0, lgRec = 0;
 
-// where a strike request came from (internal only): decides which of Verna's prompts a refusal may trigger
-enum : uint8_t { SRC_MIDI, SRC_UI, SRC_PEDAL, SRC_TRIG, SRC_AUTO };   // UI = page/screen/serial/MQTT; AUTO = demo, seq
+// where a strike request came from (internal only, for the log)
+enum : uint8_t { SRC_UI, SRC_TRIG, SRC_AUTO };   // UI = page/screen/serial/MQTT/stream; AUTO = demo, seq
 static uint32_t bootMs = 0;
-static bool     everOk[MAX_BOARDS];   // board was OK at some point this boot (for "board N is back")
-static bool     wearSaid[MAX_OUT];    // V_WEAR_CHECK already said for this output this boot
 static int      pwrPinNow = -1;       // power sense pin, fixed at boot
 static bool     pwrRaw = false;
 static uint32_t pwrChanged = 0;
-
-// "muted" prompt for a refused strike: never for the demo/sequencer, MIDI at most once a minute
-static void sayMuted(uint8_t src) {
-  if (src == SRC_AUTO || updating) return;
-  if (src == SRC_MIDI && !every(sayMidiMute, 60000)) return;
-  vernaSay(V_MUTED);
-}
 
 static void allOff();
 static void boardFault(uint8_t b, const char* why);
@@ -371,9 +369,7 @@ static void scanBoards(bool force) {
       bState[b] = B_OK;
       if (was != B_OK) {
         evlog("driver 0x%02X OK%s", (unsigned)(BOARD_BASE + b), was == B_FAULT ? " again" : "");
-        if (was == B_FAULT || everOk[b]) vernaSay((uint8_t)(V_BOARD_BACK_1 + b));   // faulted, or seen then gone
       }
-      everOk[b] = true;
     } else {
       boardFault(b, "init");
     }
@@ -473,7 +469,6 @@ static void refuseFault(int i) {
   bump(nFault);
   if (every(lgFault, 2000))
     evlog("out %d refused: driver 0x%02X not OK (%lu)", i + 1, (unsigned)(BOARD_BASE + i / 8), (unsigned long)nFault);
-  vernaSay(V_NO_DRIVER);
 }
 
 // THE one place a coil goes on. Clamp, count, log; the off time is set in the same block as the on bit.
@@ -503,8 +498,6 @@ static void fire(uint8_t i, uint32_t us, uint8_t vel, uint32_t now) {
   bump(nPlayed);
   bump(wearCount[i]);                          // lifetime count; core 0 saves blob "wear" when dirty
   wearDirty = true;
-  if (!wearCheck(i)) wearSaid[i] = false;      // (reset after service: the next crossing speaks again)
-  else if (!wearSaid[i]) { wearSaid[i] = true; vernaSay(V_WEAR_CHECK); }   // the crossing, or first strike this boot
   lastPlayed = (uint16_t)((uint16_t)i << 8 | vel);
   lastPlayedMs = millis();
   if (chimesToNet) {
@@ -517,19 +510,15 @@ static void fire(uint8_t i, uint32_t us, uint8_t vel, uint32_t now) {
 // src: SRC_* (which prompt a refusal may trigger; it never changes what is allowed).
 static bool requestOut(int i, uint8_t vel, uint32_t us, uint32_t t0, uint8_t src) {
   if (updating) return false;
-  if (muted) { sayMuted(src); return false; }
+  if (muted) return false;
   if (i < 0 || i >= MAX_OUT) return false;
   if (pwrState == 0) {                         // no 24 V: refuse everything, so nothing queues up waiting
     bump(nNoPower);
     if (every(lgPower, 5000)) evlog("no 24 V: plug in the power supply (%lu refused)", (unsigned long)nNoPower);
-    vernaSay(V_NO_POWER);
     return false;
   }
   const OutCfg& o = outs[i];
-  if (o.kind == K_OFF) {
-    if (src == SRC_UI || src == SRC_PEDAL) vernaSay(V_NOT_SET_UP);   // never for MIDI or the sequencer
-    return false;
-  }
+  if (o.kind == K_OFF) return false;
   if (cfg.solo && cfg.solo != i + 1) return false;
   if (bState[i / 8] != B_OK) { refuseFault(i); return false; }
   if (!us) {
@@ -593,7 +582,6 @@ static void serviceQueue(uint32_t now) {
       bump(nHeat);
       refusedAt[i] = millis() | 1;
       if (every(lgHeat, 1000)) evlog("out %d too hot: refused (%lu)", i + 1, (unsigned long)nHeat);
-      vernaSay(V_TOO_HOT);
       qRemove(k);
       continue;
     }
@@ -638,7 +626,6 @@ static void serviceOff(uint32_t now) {
 
 // ---------------- tester GPIO: strike only ----------------
 static void testerTap() {
-  if (muted && tPin >= 0) sayMuted(SRC_UI);
   if (muted || updating || tPin < 0 || tOn) return;
   if (holdWord & 0xFF) {                       // a flash write is waiting for quiet: no tap now
     if (every(lgHold, 1000)) evlog("tester tap refused: saving settings");
@@ -669,27 +656,41 @@ static int      demoIdx = 0;
 static uint32_t demoNext = 0;
 static int      seqK = 0;
 static uint32_t seqT = 0;     // on-grid start of step seqK (swing added on top)
-static int      seqNext = -1;     // pedal next/prev while playing: switch to this slot at the end of the bar
 static bool     seqOnce = false;  // play one pass whatever the loop setting (a free-run take's playback)
+// Intro build (/seqbuild): the pattern starts slow and sparse and grows into itself. Stage k plays rows 0..k
+// (row 0 on quarters only for stages 0..3); the tempo slides from buildFrom to the pattern's own bpm.
+// Each stage lasts buildPer passes; after BUILD_STAGES stages it is just the pattern.
+static const int BUILD_STAGES = 12;
+static bool     buildOn = false;
+static int      buildPer = 2, buildFrom = 60, buildPass = 0;
+// Beat change glide: after a queued switch the tempo slides from the old beat's to the new one's over GLIDE_BARS bars.
+static const int GLIDE_BARS = 2;
+static float    glideFrom = 0;
+static int      glideK = 0, glideLen = 0;
 static int      skipStep = -1;    // overdub: cells just recorded on the step about to play aren't struck twice
 static uint16_t skipRows = 0;
 
 static void stopDemo() { demoSong = 0; demoIdx = 0; }
-static void stopSeq() { seqSlot = -1; seqStep = 0; seqK = 0; seqNext = -1; seqOnce = false; skipStep = -1; }
+// ---------------- shows (show.cpp loads showBuf; here it is only read) ----------------
+static uint32_t showIdx = 0, showStartUs = 0;
+static void stopShow() { showOn = -1; showIdx = 0; showPosMs = 0; }
+static void stopSeq() { seqFill = 0; seqMuteOuts = 0; glideLen = 0; seqBpmNow = 0; buildOn = false; seqSlot = -1; seqStep = 0; seqK = 0; seqNext = -1; seqOnce = false; skipStep = -1; }
 
 static inline int slotNow() { int c = curSlot; return (c >= 0 && c < SEQ_SLOTS) ? c : 0; }
 static inline int patSteps(const Pattern& p) {
   int s = p.steps;
   return s < 1 ? 1 : (s > SEQ_STEPS ? SEQ_STEPS : s);
 }
+static inline int effBpm(const Pattern& p) {           // the pattern's tempo plus the live knob offset
+  int bpm = (int)p.bpm + seqBpmAdj;
+  return bpm < 30 ? 30 : (bpm > 240 ? 240 : bpm);
+}
 static inline uint32_t patStepUs(const Pattern& p) {   // 60000/bpm/4 ms: a 16th
-  uint32_t bpm = p.bpm;
-  if (bpm < 30) bpm = 30;
-  if (bpm > 240) bpm = 240;
-  return 15000000UL / bpm;
+  return 15000000UL / (uint32_t)effBpm(p);
 }
 static inline uint32_t patSwingUs(const Pattern& p, uint32_t stepUs) {   // odd steps are late by swing% of a step
-  uint32_t sw = p.swing > 75 ? 75 : p.swing;
+  int s = (int)p.swing + seqSwingAdj;                   // plus the live knob offset
+  uint32_t sw = s < 0 ? 0 : (s > 75 ? 75 : s);
   return stepUs * sw / 100;
 }
 // steps in a bar of the pattern's time signature (TIME_SIGS[ts].steps); a pattern shorter than that is one bar
@@ -722,8 +723,9 @@ static void noteStrike(uint8_t note, uint8_t vel, uint32_t t0, uint8_t src) {
 
 static void startDemo(int s) {
   if (s < 1 || s > NUM_SONGS) return;
-  if (muted || updating) { evlog("demo: muted, not started"); sayMuted(SRC_UI); return; }
+  if (muted || updating) { evlog("demo: muted, not started"); return; }
   if (seqSlot >= 0) stopSeq();
+  if (showOn >= 0) { stopShow(); evlog("show: stopped (song)"); }
   demoIdx = 0;
   demoNext = micros();
   demoSong = s;
@@ -743,16 +745,54 @@ static void serviceDemo(uint32_t now) {
   }
 }
 
+static void startShow(int slot) {
+  if (slot < 0 || slot >= SHOW_SLOTS) return;
+  if (muted || updating) { evlog("show: muted, not started"); return; }
+  if (!showReady || !showBuf || !showN) { evlog("show: not loaded"); return; }
+  if (demoSong) stopDemo();
+  if (seqSlot >= 0) stopSeq();
+  showIdx = 0;
+  showStartUs = micros() + 100000;             // a breath before the first hit
+  showPosMs = 0;
+  showOn = slot;
+  evlog("show: playing %d, %lu hits", slot + 1, (unsigned long)showN);
+}
+
+// Hits go into the strike queue when their time comes (t0 = their exact time, so the fixed latency keeps the
+// spacing exact). A stall (a flash write) shifts the rest of the show later instead of bunching it up.
+static void serviceShow(uint32_t now) {
+  if (showOn < 0) return;
+  if (!showReady || !showBuf) { stopShow(); evlog("show: unloaded, stopped"); return; }
+  uint32_t n = showN;
+  while (showIdx < n) {
+    const ShowEv& e = showBuf[showIdx];
+    uint32_t t0 = showStartUs + e.tMs * 1000u;
+    int32_t late = (int32_t)(now - t0);
+    if (late < 0) break;
+    if (late > 200000) { showStartUs += (uint32_t)late; t0 = now; }
+    requestOut(e.out, e.vel ? e.vel : 100, e.us, t0, SRC_AUTO);
+    showIdx++;
+  }
+  int32_t pos = (int32_t)(now - showStartUs);
+  showPosMs = pos > 0 ? (uint32_t)pos / 1000u : 0;
+  if (showIdx >= n) { stopShow(); evlog("show: done"); }
+}
+
 static void startSeq(int slot) {
   if (slot < 0 || slot >= SEQ_SLOTS) return;
-  if (muted || updating) { evlog("seq: muted, not started"); sayMuted(SRC_UI); return; }
+  if (muted || updating) { evlog("seq: muted, not started"); return; }
   if (demoSong) stopDemo();
+  if (showOn >= 0) { stopShow(); evlog("show: stopped (beat)"); }
   seqK = 0;
   seqT = micros();
   seqStep = 0;
   seqNext = -1;
   seqOnce = false;
   skipStep = -1;
+  buildOn = false;
+  buildPass = 0;
+  glideLen = 0;
+  seqFill = 0;
   seqSlot = slot;
   evlog("seq: playing %d %.12s", slot + 1, pats[slot].name);
 }
@@ -768,31 +808,88 @@ static void serviceSeq(uint32_t now) {
     seqK = 0;
   }
   uint32_t stepUs = patStepUs(p);
+  int stage = BUILD_STAGES;
+  if (buildOn) {
+    stage = buildPass / buildPer;
+    if (stage >= BUILD_STAGES) { buildOn = false; stage = BUILD_STAGES; evlog("seq: intro done, %.12s", p.name); }
+    else {
+      float prog = (buildPass + (float)seqK / steps) / (float)(BUILD_STAGES * buildPer);
+      float bpm = buildFrom + (effBpm(p) - buildFrom) * prog;
+      if (bpm < 30) bpm = 30;
+      if (bpm > 240) bpm = 240;
+      stepUs = (uint32_t)(15000000.0f / bpm);
+    }
+  } else if (glideK < glideLen) {                // just switched beats: slide to the new tempo
+    float bpm = glideFrom + (effBpm(p) - glideFrom) * (float)glideK / (float)glideLen;
+    if (bpm < 30) bpm = 30;
+    if (bpm > 240) bpm = 240;
+    stepUs = (uint32_t)(15000000.0f / bpm);
+  }
   uint32_t at = seqT + ((seqK & 1) ? patSwingUs(p, stepUs) : 0);
   if ((int32_t)(now - at) < 0) return;
   if ((int32_t)(now - at) > 200000) { seqT = now; at = now; }   // fell far behind: carry on from now
   seqStep = seqK;
+  seqBpmNow = (int)(15000000UL / stepUs);
+  if (glideK < glideLen) glideK++;
   bool skip = skipStep == seqK;
+  // fill: the last half bar (up to 8 steps) becomes a roll round the beat's drums (row 0 keeps going):
+  // eighths, then sixteenths, getting louder. It ends on the bar line, where a queued beat comes in.
+  int bar = patBar(p, steps), inBar = seqK % bar, fillLen = bar >= 8 ? 8 : bar;
+  if (seqFill == 1 && !buildOn && inBar == bar - fillLen) { seqFill = 2; fillIdx = 0; }
+  bool filling = seqFill == 2;
+  if (filling) {
+    int pos = inBar - (bar - fillLen);
+    if (pos >= 0 && (pos >= fillLen / 2 || (pos & 1) == 0)) {
+      uint8_t fo[SEQ_ROWS]; int n = 0;
+      uint8_t r0 = p.row[0];
+      for (int r = 0; r < SEQ_ROWS; r++) {
+        uint8_t o = p.row[r];
+        if (o == SEQ_NONE || o >= MAX_OUT || o == r0 || outs[o].kind == K_OFF || ((seqMuteOuts >> o) & 1ULL)) continue;
+        bool dup = false; for (int i = 0; i < n; i++) if (fo[i] == o) dup = true;
+        if (!dup) fo[n++] = o;
+      }
+      if (n) {
+        int v = 70 + (57 * pos) / (fillLen > 1 ? fillLen - 1 : 1);
+        requestOut(fo[fillIdx++ % n], (uint8_t)(v > 127 ? 127 : v), 0, at, SRC_AUTO);
+      }
+    }
+  }
   for (int r = 0; r < SEQ_ROWS; r++) {
     uint8_t o = p.row[r];
     if (o == SEQ_NONE || o >= MAX_OUT) continue;
     uint8_t v = p.vel[r][seqK];
     if (!v) continue;
+    if (buildOn && r > stage) continue;                       // intro: this row hasn't come in yet
+    if (buildOn && r == 0 && stage < 4) continue;             // intro: row 0 is the steady pulse below instead
     if (skip && ((skipRows >> r) & 1)) continue;   // just played live and recorded here
+    if ((seqMuteOuts >> o) & 1ULL) continue;                  // live: dropped out of the beat
+    if (filling && r != 0) continue;                          // fill: the roll above replaces the other rows
     requestOut(o, v > 127 ? 127 : v, 0, at, SRC_AUTO);
+  }
+  if (buildOn && stage < 4 && (seqK % 4) == 0 && p.row[0] != SEQ_NONE && p.row[0] < MAX_OUT) {
+    uint8_t pv = 0;                                           // intro: row 0's instrument on every beat,
+    for (int c = 0; c < steps; c++) if (p.vel[0][c] > pv) pv = p.vel[0][c];   // as loud as its loudest cell
+    if (pv) requestOut(p.row[0], pv > 127 ? 127 : pv, 0, at, SRC_AUTO);
   }
   if (skip) { skipStep = -1; skipRows = 0; }
   seqT += stepUs;
   seqK++;
   if (seqK >= steps) {
     seqK = 0;
+    if (buildOn) buildPass++;
     if ((!p.loop || seqOnce) && seqNext < 0) { stopSeq(); evlog("seq: done"); return; }
   }
-  // a pedal's next/prev: switch at the end of the bar (or of the pattern), keeping the beat
+  if (seqFill == 2 && seqK % bar == 0) seqFill = 0;          // fill done on the bar line
+  // a queued slot change: switch at the end of the bar (or of the pattern), keeping the beat
   int nx = seqNext;
   if (nx >= 0 && seqK % patBar(p, steps) == 0) {
     seqNext = -1;
     if (nx < SEQ_SLOTS && nx != slot) {
+      const Pattern& np = pats[nx];
+      glideFrom = 15000000.0f / (float)stepUs;   // the tempo we are at now (intro, glide or plain)
+      glideK = 0;
+      glideLen = (fabsf(glideFrom - effBpm(np)) < 0.5f) ? 0 : GLIDE_BARS * patBar(np, patSteps(np));
+      buildOn = false;
       seqOnce = false;
       skipStep = -1;
       seqK = 0;
@@ -802,7 +899,7 @@ static void serviceSeq(uint32_t now) {
   }
 }
 
-// ---------------- MIDI record (ROUND2.md) ----------------
+// ---------------- note record into a pattern (ROUND2.md) ----------------
 // Overdub when the slot is playing: each note-on goes to the nearest step of the running pattern. Otherwise the
 // first note starts a free-running take (step 0 = that note) for one pattern length, which then plays back once.
 // Core 1 writes only single bytes of pats[]; recState 3 = take over, core 0 saves it and speaks.
@@ -864,7 +961,7 @@ static int recRow(Pattern& p, uint8_t note) {
   return r;
 }
 
-// A played note-on (MIDI in, or a note from the page/screen/MQTT). It still strikes normally; this only records.
+// A played note (from the page/screen/MQTT). It still strikes normally; this only records.
 static void recNote(uint8_t note, uint8_t vel, uint32_t t) {
   int st = recState, s = recSlot;
   if ((st != 1 && st != 2) || s < 0 || s >= SEQ_SLOTS || !note || !vel) return;
@@ -922,6 +1019,7 @@ static void recDone(bool playback) {
   evlog("rec: slot %d done, %d note(s)", s + 1, (int)recNotes);
   if (playback && wasFree && recNotes > 0 && !muted && !updating && s >= 0 && s < SEQ_SLOTS) {
     if (demoSong) stopDemo();
+    stopShow();
     seqK = 0;
     seqT = recT0 + (uint32_t)recSteps * recStepUs;   // on the beat the take ended on
     seqStep = 0;
@@ -935,7 +1033,7 @@ static void recDone(bool playback) {
 
 static void recArm(int slot) {
   if (slot < 0 || slot >= SEQ_SLOTS || updating) return;
-  if (muted) { evlog("rec: muted, not armed"); sayMuted(SRC_UI); return; }
+  if (muted) { evlog("rec: muted, not armed"); return; }
   if (recState == 3 && millis() - recDoneMs < 2000) { evlog("rec: still saving the last take"); return; }
   if (demoSong) { stopDemo(); evlog("demo: stopped (recording)"); }
   recNotes = 0;
@@ -944,7 +1042,6 @@ static void recArm(int slot) {
   recSlot = slot;
   if (seqSlot == slot) { recState = 2; evlog("rec: overdub into slot %d", slot + 1); }
   else { recState = 1; evlog("rec: slot %d armed, waiting for the first note", slot + 1); }
-  vernaSay(V_REC_START);
 }
 
 // once per pass: overdub follows the playing slot; a free-run take ends after one pattern length
@@ -964,8 +1061,8 @@ static void doPanic(bool mute, const char* src) {
   clearQueue();
   stopDemo();
   stopSeq();
+  stopShow();
   recDone(false);
-  if (mute) vernaSay(V_PANIC);                 // not MIDI CC120/123 (those don't mute)
   calAbort = true;
   bump(nPanics);
   muteEdge = muted || updating;                // the mute edge below needn't repeat this
@@ -1005,7 +1102,6 @@ static void btnUpdate(PBtn& b, bool low, uint32_t ms) {
       muted = false;
       muteEdge = muted || updating;
       evlog("unmuted (%s held)", b.name);
-      vernaSay(V_UNMUTED);
     }
   }
 }
@@ -1046,169 +1142,12 @@ static void serviceTriggers(uint32_t now) {
   btnUpdate(btnTrig, !((g >> 6) & 1), ms);
 }
 
-// ---------------- foot pedals (header pins, boot-only) ----------------
-// INPUT_PULLUP; the released level is sampled ~50 ms after boot (no delay on core 1) unless pedalInv forces the
-// polarity, so normally-open and normally-closed pedals both work. 15 ms debounce, act on the press. A P_PANIC
-// pedal runs through btnUpdate(), the panel button's rule (press = panic + mute, calm 1.5 s hold = unmute).
-static int      pedPin[NUM_PEDALS] = {-1, -1, -1, -1};
-static bool     pedPressHigh[NUM_PEDALS], pedRaw[NUM_PEDALS], pedStable[NUM_PEDALS];
-static uint32_t pedChanged[NUM_PEDALS];
-static bool     pedReady = false;
-static PBtn     pedBtn[NUM_PEDALS] = {
-  {false, false, false, true, 0, 0, 0, "pedal 1", 0}, {false, false, false, true, 0, 0, 0, "pedal 2", 0},
-  {false, false, false, true, 0, 0, 0, "pedal 3", 0}, {false, false, false, true, 0, 0, 0, "pedal 4", 0},
-};
-static uint32_t tapLast = 0, tapIv[3];
-static int      tapN = 0;
-
-// tap tempo: the average of the last 3 intervals (each 250..2000 ms) sets the bpm of curSlot, held to 30..240
-static void tapTempo(uint32_t ms) {
-  uint32_t iv = ms - tapLast;
-  tapLast = ms;
-  if (iv < 250 || iv > 2000) { tapN = 0; return; }   // first tap, or a pause: start counting again
-  tapIv[0] = tapIv[1];
-  tapIv[1] = tapIv[2];
-  tapIv[2] = iv;
-  if (tapN < 3) tapN++;
-  if (tapN < 3) return;
-  uint32_t avg = (tapIv[0] + tapIv[1] + tapIv[2]) / 3;
-  int bpm = (int)((60000 + avg / 2) / avg);
-  if (bpm < 30) bpm = 30;
-  if (bpm > 240) bpm = 240;
-  int s = slotNow();
-  pats[s].bpm = (uint8_t)bpm;                  // a single byte
-  patEdited(s);
-  evlog("tap tempo: pattern %d at %d bpm", s + 1, bpm);
-}
-
-// One pedal action. n = pedal 0..3 (its output for P_STRIKE), -1 = the MIDI sustain pedal (uses pedal 1's output).
-// Every strike goes through requestOut like any other.
-static void pedalAction(uint8_t a, int n) {
-  switch (a) {
-    case P_PLAYSTOP:
-      if (seqSlot >= 0) { evlog("seq: stopped (pedal)"); stopSeq(); }
-      else startSeq(slotNow());
-      break;
-    case P_NEXT:
-    case P_PREV: {
-      int c = (slotNow() + (a == P_NEXT ? 1 : SEQ_SLOTS - 1)) % SEQ_SLOTS;
-      curSlot = c;
-      int s = seqSlot;
-      if (s >= 0) seqNext = (c != s) ? c : -1;   // playing: switch at the end of the bar
-      evlog("pedal: pattern %d%s", c + 1, (s >= 0 && c != s) ? " at the end of the bar" : "");
-      break;
-    }
-    case P_TAP: tapTempo(millis()); break;
-    case P_REC:
-      if (recState == 1 || recState == 2) recDone(false);
-      else recArm(slotNow());
-      break;
-    case P_STRIKE: {
-      int o = cfg.pedalOut[(n >= 0 && n < NUM_PEDALS) ? n : 0];
-      if (o >= MAX_OUT && !muted && !updating) { vernaSay(V_NOT_SET_UP); break; }
-      requestOut(o, 110, 0, 0, SRC_PEDAL);   // muted: says so; out of range: refused
-      break;
-    }
-    case P_PANIC: doPanic(true, "pedal"); break;
-    default: break;
-  }
-}
-
-static void servicePedals(uint32_t ms) {
-  if (!pedReady) {
-    if (ms - bootMs < 50) return;              // let the pull-ups settle
-    for (int n = 0; n < NUM_PEDALS; n++) {
-      int p = pedPin[n];
-      if (p < 0) continue;
-      int inv = cfg.pedalInv[n];
-      bool hi = digitalRead(p) == HIGH;
-      pedPressHigh[n] = inv == 1 ? true : (inv == 2 ? false : !hi);   // auto: pressed = not the released level
-      pedRaw[n] = pedStable[n] = false;
-      pedChanged[n] = ms;
-      pedBtn[n].raw = pedBtn[n].stable = false;
-      pedBtn[n].changed = ms;
-      pedBtn[n].holdDone = true;
-      evlog("pedal %d on G%d, pressed %s", n + 1, p, pedPressHigh[n] ? "HIGH" : "LOW");
-    }
-    pedReady = true;
-    return;
-  }
-  for (int n = 0; n < NUM_PEDALS; n++) {
-    int p = pedPin[n];
-    if (p < 0) continue;
-    bool down = (digitalRead(p) == HIGH) == pedPressHigh[n];
-    uint8_t act = cfg.pedalAct[n];
-    PBtn& b = pedBtn[n];
-    if (act == P_PANIC && cfg.pedalInv[n] == 0) {
-      // A panic pedal needs its polarity set (high/low): an auto-learned one is backwards if the pedal was held or
-      // unplugged at boot, and then stepping on it would do nothing until the foot lifts.
-      static uint32_t lgPol[NUM_PEDALS];
-      if (!lgPol[n] || (int32_t)(ms - lgPol[n]) > 60000) {
-        lgPol[n] = ms | 1;
-        evlog("pedal %d: panic needs its polarity set (pressed = high or low), ignored", n + 1);
-      }
-      pedalDown[n] = 0;
-      continue;
-    }
-    if (act == P_PANIC) {
-      btnUpdate(b, down, ms);
-      pedRaw[n] = pedStable[n] = b.stable;     // kept in step, so changing the action never fakes a press
-      pedChanged[n] = ms;
-      pedalDown[n] = b.stable ? 1 : 0;
-      continue;
-    }
-    if (down != pedRaw[n]) { pedRaw[n] = down; pedChanged[n] = ms; }
-    if (pedRaw[n] != pedStable[n] && ms - pedChanged[n] >= 15) {
-      pedStable[n] = pedRaw[n];
-      pedalDown[n] = pedStable[n] ? 1 : 0;
-      if (pedStable[n]) pedalAction(act, n);
-    }
-    b.raw = b.stable = pedStable[n];
-    b.changed = ms;
-    b.holdDone = true;
-  }
-}
-
-// a pin a pedal or the power sense may take: a header pin with no other job (never the tester's MOSFET gate)
-static bool pinFree(int p, int pedalsBefore) {
+// a pin the power sense may take: a header pin with no other job (never the tester's MOSFET gate)
+static bool pinFree(int p) {
   if (p < 0 || !hdrPin(p)) return false;
   if (p == 9) return false;                    // G9 is where the tester MOSFET is wired: a pull-up there could hold it on
-  if (p == cfg.solPin || p == cfg.midiPin || p == cfg.btnPin || p == cfg.pzPin || p == pwrPinNow) return false;
-  for (int k = 0; k < pedalsBefore; k++) if (pedPin[k] == p) return false;
+  if (p == cfg.solPin || p == cfg.btnPin || p == cfg.pzPin) return false;
   return true;
-}
-
-// ---------------- MIDI in ----------------
-static uint8_t midiStatus = 0, midiData[2], midiCount = 0;
-
-static void midiByte(uint8_t b, uint32_t t0) {
-  if (b >= 0xF8) return;                        // realtime: ignored, running status kept
-  if (b & 0x80) {                               // status; 0xF0..0xF7 (SysEx, system common) clears it,
-    midiStatus = (b < 0xF0) ? b : 0;            // so their data bytes are skipped
-    midiCount = 0;
-    return;
-  }
-  if (!midiStatus) return;
-  uint8_t type = midiStatus & 0xF0;
-  uint8_t need = (type == 0xC0 || type == 0xD0) ? 1 : 2;
-  midiData[midiCount++] = b;
-  if (midiCount < need) return;
-  midiCount = 0;                                // running status: the next data byte starts a new message
-  if (cfg.midiCh && (midiStatus & 0x0F) + 1 != cfg.midiCh) return;
-  bump(nMidi);
-  if (type == 0x90 && midiData[1] > 0) {
-    noteStrike(midiData[0], midiData[1], t0, SRC_MIDI);
-    recNote(midiData[0], midiData[1], t0);
-  } else if (type == 0xB0) {
-    if (midiData[0] == 120 || midiData[0] == 123) doPanic(false, "MIDI CC");   // DAWs send these on stop: no mute
-    else if (midiData[0] == 64) {              // sustain pedal: cfg.cc64Act on the press (P_NONE = no effect)
-      bool on = midiData[1] >= 64;
-      bool press = on && !sustain;
-      sustain = on;
-      int a = cfg.cc64Act;
-      if (press && a > P_NONE && a < P_COUNT) pedalAction((uint8_t)a, -1);
-    }
-  }
 }
 
 // ---------------- messages from core 0 ----------------
@@ -1241,12 +1180,27 @@ static void handleMsg(const Msg& m) {
       lastPass = micros();
       break;
     case M_DEMO:  if (m.a == 0) { if (demoSong) evlog("demo: stopped"); stopDemo(); } else startDemo(m.a); break;
-    case M_SEQ:   if (m.a == SEQ_NONE) { if (seqSlot >= 0) evlog("seq: stopped"); stopSeq(); } else startSeq(m.a); break;
+    case M_SEQ:   if (m.a == SEQ_NONE) { if (seqSlot >= 0) evlog("seq: stopped"); stopSeq(); }
+                  else if (!m.v && seqSlot >= 0 && m.a < SEQ_SLOTS) {
+                    // already playing: never cut off. Another beat comes in at the next bar line (and the tempo
+                    // glides); the beat that is playing just cancels a queued change.
+                    seqNext = (m.a == seqSlot) ? -1 : (int)m.a;
+                    if (seqNext >= 0) evlog("seq: %.12s next, at the bar line", pats[m.a].name);
+                  } else {
+                    startSeq(m.a);
+                    if (m.v && seqSlot == m.a) {   // v = passes per intro stage, us = starting bpm
+                      buildOn = true; buildPass = 0;
+                      buildPer = m.v > 8 ? 8 : m.v;
+                      buildFrom = m.us < 30 ? 30 : (m.us > 240 ? 240 : (int)m.us);
+                      evlog("seq: intro from %d BPM, %d pass(es) a stage", buildFrom, buildPer);
+                    }
+                  }
+                  break;
+    case M_SHOW:  if (m.a == 255) { if (showOn >= 0) evlog("show: stopped"); stopShow(); } else startShow(m.a); break;
     case M_REC:                                // a slot arms; 255, or any M_REC while armed/recording, stops
       if (m.a == SEQ_NONE || recState == 1 || recState == 2) recDone(false);
       else recArm(m.a);
       break;
-    case M_PEDAL: if (m.a > P_NONE && m.a < P_COUNT) pedalAction(m.a, m.v < NUM_PEDALS ? m.v : 0); break;
     default: break;
   }
 }
@@ -1268,15 +1222,11 @@ void coreSetup() {
   pinMode(BOOT_BTN, INPUT_PULLUP);
   btnPin = cfg.btnPin;
   if (btnPin >= 0) pinMode(btnPin, INPUT_PULLUP);
-  if (cfg.midiPin >= 0) {
-    MidiSerial.begin(31250, SERIAL_8N1, (int8_t)cfg.midiPin, -1);   // RX only
-    midiOn = true;
-  }
-  // round 2 inputs (boot-only pins): 24 V sense, then the foot pedals. Neither may take another role's pin.
+  // 24 V sense (boot-only pin), never another role's pin
   pwrPinNow = -1;
   pwrState = -1;
   if (cfg.pwrPin >= 0) {
-    if (pinFree(cfg.pwrPin, 0)) {
+    if (pinFree(cfg.pwrPin)) {
       pinMode(cfg.pwrPin, INPUT);               // 100k/15k divider from 24 V: ~3.1 V with the supply on
       pwrPinNow = cfg.pwrPin;
       pwrRaw = digitalRead(pwrPinNow) == HIGH;
@@ -1286,21 +1236,13 @@ void coreSetup() {
       evlog("power sense pin %d not allowed or in use, off", cfg.pwrPin);
     }
   }
-  for (int n = 0; n < NUM_PEDALS; n++) {
-    pedPin[n] = -1;
-    pedalDown[n] = 0;
-    int p = cfg.pedalPin[n];
-    if (p < 0) continue;
-    if (!pinFree(p, n)) { evlog("pedal %d pin %d not allowed or in use, pedal off", n + 1, p); continue; }
-    pinMode(p, INPUT_PULLUP);
-    pedPin[n] = p;
-  }
   if (curSlot < 0 || curSlot >= SEQ_SLOTS) curSlot = 0;
   recSlot = -1;
   recState = 0;
   recNotes = 0;
   stopDemo();
   stopSeq();
+  stopShow();
   muteEdge = muted || updating;
   lastLeak = micros();
   char list[40] = "";
@@ -1311,8 +1253,7 @@ void coreSetup() {
     snprintf(list + l, sizeof(list) - l, " %02X", (unsigned)(BOARD_BASE + b));
     found++;
   }
-  evlog("boot %s: %d driver(s)%s, port %c, MIDI G%d ch %d", FW_VERSION, found, found ? list : "", portBNow ? 'B' : 'A',
-        cfg.midiPin, cfg.midiCh);
+  evlog("boot %s: %d driver(s)%s, port %c", FW_VERSION, found, found ? list : "", portBNow ? 'B' : 'A');
   if (pwrState == 0) evlog("no 24 V: plug in the power supply");
   bootMs = millis();
 }
@@ -1325,7 +1266,7 @@ static void servicePower(uint32_t ms) {
   int want = pwrRaw ? 1 : 0;
   if (want == pwrState || ms - pwrChanged < 100) return;
   pwrState = want;
-  if (want) { evlog("24 V back"); vernaSay(V_POWER_BACK); }
+  if (want) evlog("24 V back");
   else { evlog("no 24 V: plug in the power supply"); dropQueue("no 24 V"); }
 }
 
@@ -1360,22 +1301,12 @@ void coreLoop() {
   // 2. tester off time
   testerService(now);
 
-  // 3. MIDI bytes
-  if (midiOn) {
-    for (int n = 0; n < 128 && MidiSerial.available() > 0; n++) {
-      int c = MidiSerial.read();
-      if (c < 0) break;
-      midiByte((uint8_t)c, micros());
-    }
-  }
-
   // 4. inputs
   uint32_t ms = millis();
   if (btnPin >= 0) btnUpdate(btnPanel, digitalRead(btnPin) == LOW, ms);
   btnUpdate(btnBoot, digitalRead(BOOT_BTN) == LOW, ms);
   serviceTriggers(micros());
   servicePower(ms);
-  servicePedals(ms);
 
   // 5. messages
   Msg m;
@@ -1384,6 +1315,7 @@ void coreLoop() {
   // 6, 7. demo, sequencer
   now = micros();
   serviceDemo(now);
+  serviceShow(now);
   serviceSeq(now);
   serviceRec(now);
 
@@ -1396,20 +1328,13 @@ void coreLoop() {
       clearQueue();
       stopDemo();
       stopSeq();
+      stopShow();
       recDone(false);
       calAbort = true;
       evlog(updating ? "updating: all off, muted" : "muted: all off");
     } else {
       evlog("unmuted");
-      vernaSay(V_UNMUTED);
     }
-  }
-
-  // 8b. Verna, once, ~3 s after boot (the speaker is up by then); with no 24 V she says that instead
-  static bool readySaid = false;
-  if (!readySaid && ms - bootMs >= 3000) {
-    readySaid = true;
-    vernaSay(pwrState == 0 ? V_NO_POWER : V_READY);
   }
 
   // 9, 10, 11. heat leak and off times, the queue, then the driver writes

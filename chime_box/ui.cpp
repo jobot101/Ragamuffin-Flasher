@@ -1,5 +1,5 @@
 // ui.cpp: the BOX screen, kept simple for the owner. Core 0, a 10 KB task, about 25 passes a second.
-// Portrait 240 x 320. Top bar, then one of four tabs: HOME | SOLENOIDS | PATTERNS | PANIC.
+// Portrait 240 x 320. Top bar, then one of five tabs: HOME | SOLENOIDS | PATTERNS | SHOWS | PANIC.
 //   HOME = one big state word, one plain sentence, the address, and one big button (TEST ALL / STOP TEST / UNMUTE).
 //   SOLENOIDS = a coloured square per output. PATTERNS = play or stop the four saved patterns.
 //   PANIC = panic and mute at once, then HOME. All editing and settings are on the phone page.
@@ -40,7 +40,7 @@ public:
 static LGFX_Box lcd;
 
 // 0 = portrait (240 x 320, the owner's choice: one quarter-turn counter-clockwise from the BOX's landscape 1).
-static const uint8_t SCREEN_ROT = 0;
+static const uint8_t SCREEN_ROT = 2;   // 2026-11-23: turned 180 degrees for the outdoor rig (Joseph); touch follows
 
 namespace {
 struct UiBtn { int16_t x, y, w, h; };
@@ -73,8 +73,8 @@ static const int BAR_H = 22, TAB_H = 48;
 static int scrW = 240, scrH = 320;
 static int CT = 23, CB = 271, TY = 272;             // content top, content bottom (exclusive), tab bar top
 
-enum { T_HOME, T_SOL, T_PAT, T_PANIC, N_TABS };
-static const char* const TAB_NAMES[N_TABS] = {"HOME", "COILS", "PLAY", "PANIC"};   // short, so PANIC is the widest
+enum { T_HOME, T_SOL, T_PAT, T_SHOW, T_PANIC, N_TABS };
+static const char* const TAB_NAMES[N_TABS] = {"HOME", "COILS", "PLAY", "SHOW", "PANIC"};   // short, so PANIC is the widest
 static int tab = T_HOME;
 static int tabX[N_TABS + 1];                         // tab t spans tabX[t] .. tabX[t + 1]
 static int tabFont = 2;
@@ -90,8 +90,12 @@ static int S_PITCH, S_SIZE, S_X0, S_Y0, S_LEG_Y;   // pitch, square size, grid o
 static UiBtn bPrev, bNext;                           // only while there are more outputs than fit
 
 // PATTERNS geometry
-static UiBtn bSlot[SEQ_SLOTS];
+static const int UI_SLOTS = 4;                     // the screen shows beats 1-4 (the BOX holds SEQ_SLOTS)
+static UiBtn bSlot[UI_SLOTS];
 static int P_INFO_Y;
+
+// SHOWS geometry: four shows a page (the same buttons as PATTERNS), a page row under them when there are more
+static UiBtn bShowPrev, bShowNext;
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static bool inB(const UiBtn& b, int x, int y) { return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h; }
@@ -208,8 +212,10 @@ static void layout() {
   bNext = {(int16_t)(scrW - 76), (int16_t)navY, 72, (int16_t)(S_PITCH - 6)};
 
   // PATTERNS: four big buttons, then two lines
-  for (int s = 0; s < SEQ_SLOTS; s++) bSlot[s] = {4, (int16_t)(CT + 4 + s * 52), (int16_t)(scrW - 8), 48};
-  P_INFO_Y = CT + 4 + SEQ_SLOTS * 52;
+  for (int s = 0; s < UI_SLOTS; s++) bSlot[s] = {4, (int16_t)(CT + 4 + s * 52), (int16_t)(scrW - 8), 48};
+  P_INFO_Y = CT + 4 + UI_SLOTS * 52;
+  bShowPrev = {4, (int16_t)(P_INFO_Y + 2), 72, 32};
+  bShowNext = {(int16_t)(scrW - 76), (int16_t)(P_INFO_Y + 2), 72, 32};
 }
 
 // ---------------- top bar and tabs ----------------
@@ -235,31 +241,22 @@ static void drawEmblem(int cx, int cy) {
   lcd.drawPixel(cx, cy, C_BG);
 }
 
-// Verna is talking: a tiny speaker glyph in blue (info), its left edge at x
-static void drawSpeaker(int x, int cy, uint16_t bg) {
-  lcd.fillRect(x, cy - 5, 10, 11, bg);
-  lcd.fillRect(x, cy - 2, 3, 5, L_BLU);
-  lcd.fillTriangle(x + 2, cy, x + 6, cy - 4, x + 6, cy + 4, L_BLU);
-  lcd.drawFastVLine(x + 8, cy - 2, 5, L_BLU);
-}
-
 // While pwrState == 0 the whole top bar becomes the red "no 24 V" banner, on every tab. It takes the bar's
 // own 22 px, so no tab's layout or touch areas move.
 static void drawBar(bool force) {
   static char last[24];
-  static int lastM = -1, lastP = -1, lastV = -1;
+  static int lastM = -1, lastP = -1;
   char s[24];
   netText(s, sizeof s);
-  int m = muted ? 1 : 0, pw = pwrState == 0 ? 1 : 0, vt = vernaPlaying >= 0 ? 1 : 0;
-  if (!force && m == lastM && pw == lastP && vt == lastV && (pw || !strcmp(s, last))) return;
-  strlcpy(last, s, sizeof last); lastM = m; lastP = pw; lastV = vt;
+  int m = muted ? 1 : 0, pw = pwrState == 0 ? 1 : 0;
+  if (!force && m == lastM && pw == lastP && (pw || !strcmp(s, last))) return;
+  strlcpy(last, s, sizeof last); lastM = m; lastP = pw;
   const int tx = 25;
   if (pw) {
     lcd.fillRect(0, 0, scrW, BAR_H, C_BAD);
     lcd.drawFastHLine(0, BAR_H, scrW, C_LINE);
     drawEmblem(11, BAR_H / 2);
-    int right = scrW - 4 - (vt ? 13 : 0);
-    if (vt) drawSpeaker(scrW - 13, BAR_H / 2, C_BAD);
+    int right = scrW - 4;
     const char* msg = "NO 24 V - PLUG IN THE SUPPLY";
     useFont(F_UI);
     if (lcd.textWidth(msg) > right - tx) msg = "NO 24 V - PLUG IN SUPPLY";
@@ -271,14 +268,13 @@ static void drawBar(bool force) {
   lcd.fillRect(0, 0, scrW, BAR_H, C_PAPER);
   lcd.drawFastHLine(0, BAR_H, scrW, C_LINE);
   drawEmblem(11, BAR_H / 2);
-  // the address on the right in Font0 (the speaker lamp just left of it), then the name in serif caps
+  // the address on the right in Font0, then the name in serif caps
   // if it still fits, else Font2
   useFont(F_TINY);
   fitText(s, scrW - 5 - tx - 82 - 6 - 13);           // always leaves room for the name in Font2 and the lamp
   int iw = lcd.textWidth(s);
   lcd.setTextDatum(middle_right); lcd.setTextColor(C_INK);
   lcd.drawString(s, scrW - 5, BAR_H / 2);
-  if (vt) { drawSpeaker(scrW - 5 - iw - 13, BAR_H / 2, C_PAPER); iw += 13; }
   const char* name = m ? "MUTED" : "HALL CHIMES";
   useFont(F_SERIF);
   if (tx + lcd.textWidth(name) > scrW - 5 - iw - 6) useFont(F_UI);
@@ -584,7 +580,7 @@ static void touchSol(int x, int y) {               // page buttons only: tapping
 
 // =============================== PATTERNS ===============================
 namespace { struct PatC { bool ok; uint8_t playing; char nm[12]; }; }
-static PatC patC[SEQ_SLOTS];
+static PatC patC[UI_SLOTS];
 
 static void patFresh() {
   clearContent(); invalidateLines();
@@ -594,7 +590,7 @@ static void patFresh() {
 static void drawPat() {
   int ss = seqSlot;
   char s[40];
-  for (int k = 0; k < SEQ_SLOTS; k++) {
+  for (int k = 0; k < UI_SLOTS; k++) {
     const UiBtn& b = bSlot[k];
     PatC c; c.ok = true; c.playing = ss == k ? 1 : 0;
     memcpy(c.nm, pats[k].name, sizeof c.nm); c.nm[11] = 0;
@@ -621,10 +617,109 @@ static void drawPat() {
 }
 
 static void touchPat(int x, int y) {
-  for (int k = 0; k < SEQ_SLOTS; k++) {
+  for (int k = 0; k < UI_SLOTS; k++) {
     if (!inB(bSlot[k], x, y)) continue;
     if (seqSlot == k) sendMsg(M_SEQ, 255, 0, 0);     // the playing one: stop
     else sendMsg(M_SEQ, (uint8_t)k, 0, 0);
+    return;
+  }
+}
+
+// =============================== SHOWS ===============================
+// Whole songs stored on the BOX (show.cpp). Tap one to play it from the start, tap the playing one to stop.
+// Starting one loads it from flash first (under the flash-write hold), which takes a moment.
+namespace { struct ShowC { bool ok; int slot; uint8_t playing; char nm[32]; }; }
+static ShowC showC[UI_SLOTS];
+static int shPage = 0, shNavKey = -1;
+static char shMsg[48];
+static uint32_t shMsgUntil = 0;
+
+static void showFresh() {
+  clearContent(); invalidateLines();
+  for (auto& c : showC) c.ok = false;
+  shNavKey = -1;
+}
+
+static int showList(int* list) {                    // used slots, in slot order
+  int n = 0;
+  for (int s = 0; s < SHOW_SLOTS; s++) if (showName(s)[0]) list[n++] = s;
+  return n;
+}
+
+static void mmss(char* b, size_t n, uint32_t ms) { snprintf(b, n, "%lu:%02lu", (unsigned long)(ms / 60000), (unsigned long)(ms / 1000 % 60)); }
+
+static void drawShow(uint32_t ms) {
+  int list[SHOW_SLOTS], n = showList(list);
+  int pages = n > 0 ? (n + UI_SLOTS - 1) / UI_SLOTS : 1;
+  if (shPage >= pages) shPage = pages - 1;
+  int on = showOn;
+  char s[48], a[12], b[12];
+  for (int k = 0; k < UI_SLOTS; k++) {
+    const UiBtn& bt = bSlot[k];
+    int j = shPage * UI_SLOTS + k;
+    ShowC c; c.ok = true; c.slot = j < n ? list[j] : -1; c.playing = (c.slot >= 0 && on == c.slot) ? 1 : 0;
+    strlcpy(c.nm, c.slot >= 0 ? showName(c.slot) : "", sizeof c.nm);
+    if (!showC[k].ok || showC[k].slot != c.slot || showC[k].playing != c.playing || strcmp(showC[k].nm, c.nm)) {
+      showC[k] = c;
+      lcd.fillRect(bt.x, bt.y, bt.w, bt.h, C_BG);
+      if (c.slot >= 0) {
+        uint16_t bg = c.playing ? C_GOLD : C_PAPER2, fg = c.playing ? C_GOLDINK : C_INK;
+        if (c.playing) drawBtn(bt, "", bg, fg, F_BIG); else drawBtn(bt, "", bg, fg, F_BIG, C_LINE);
+        useFont(F_BIG); lcd.setTextDatum(middle_center); lcd.setTextColor(fg);
+        strlcpy(s, c.nm, sizeof s); fitText(s, bt.w - 16);
+        lcd.drawString(s, bt.x + bt.w / 2, bt.y + 16);
+      }
+      lnOk[2 + k] = false;
+    }
+    if (c.slot < 0) {
+      if (k == 0 && n == 0) txtLineAt(2 + k, bt.x + 6, bt.y + 16, bt.w - 12, 16, F_UI, C_MUTED, C_BG, "No shows yet: add them on the phone.", 1);
+      else txtLineAt(2 + k, bt.x + 6, bt.y + 30, bt.w - 12, 16, F_UI, C_BG, C_BG, "", 1);
+      continue;
+    }
+    uint16_t bg = c.playing ? C_GOLD : C_PAPER2;
+    mmss(b, sizeof b, showLen(c.slot));
+    if (c.playing) { mmss(a, sizeof a, showPosMs); snprintf(s, sizeof s, "%s of %s: tap to stop", a, b); }
+    else snprintf(s, sizeof s, "%s: tap to play", b);
+    txtLineAt(2 + k, bt.x + 6, bt.y + 30, bt.w - 12, 16, F_UI, c.playing ? C_GOLDINK : C_MUTED, bg, s, 1);
+  }
+  // under the buttons: page row when there are more than four, else the info lines
+  int navKey = pages > 1 ? shPage * 8 + pages : 0;
+  if (navKey != shNavKey) {
+    shNavKey = navKey;
+    lcd.fillRect(0, P_INFO_Y, scrW, CB - P_INFO_Y, C_BG);
+    lnOk[0] = lnOk[1] = false;
+    if (pages > 1) {
+      drawBtn(bShowPrev, "<", C_PAPER2, shPage > 0 ? C_INK : C_MUTED, F_UI, C_LINE);
+      drawBtn(bShowNext, ">", C_PAPER2, shPage + 1 < pages ? C_INK : C_MUTED, F_UI, C_LINE);
+      snprintf(s, sizeof s, "%d of %d", shPage + 1, pages);
+      useFont(F_UI); lcd.setTextDatum(middle_center); lcd.setTextColor(C_MUTED);
+      lcd.drawString(s, scrW / 2, bShowPrev.y + bShowPrev.h / 2);
+    }
+  }
+  const char* m = before(ms, shMsgUntil) ? shMsg : muted ? "Muted: unmute on HOME." : "Whole songs, played from the BOX.";
+  uint16_t mc = (before(ms, shMsgUntil) || muted) ? C_BAD : C_MUTED;
+  if (pages > 1) txtLineAt(0, 0, CB - 16, scrW, 16, F_UI, mc, C_BG, m, 1);
+  else {
+    txtLineAt(0, 0, P_INFO_Y, scrW, 16, F_UI, mc, C_BG, m, 1);
+    txtLineAt(1, 0, P_INFO_Y + 16, scrW, 16, F_UI, C_MUTED, C_BG, "Add shows on the phone: /full", 1);
+  }
+}
+
+static void touchShow(int x, int y, uint32_t ms) {
+  int list[SHOW_SLOTS], n = showList(list);
+  int pages = n > 0 ? (n + UI_SLOTS - 1) / UI_SLOTS : 1;
+  if (pages > 1 && inB(bShowPrev, x, y)) { if (shPage > 0) shPage--; return; }
+  if (pages > 1 && inB(bShowNext, x, y)) { if (shPage + 1 < pages) shPage++; return; }
+  for (int k = 0; k < UI_SLOTS; k++) {
+    if (!inB(bSlot[k], x, y)) continue;
+    int j = shPage * UI_SLOTS + k;
+    if (j >= n) return;
+    if (showOn == list[j]) { showStop(); return; }
+    char why[96] = "";
+    if (!showPlay(list[j], why, sizeof why)) {
+      strlcpy(shMsg, why, sizeof shMsg);
+      shMsgUntil = ms + 4000;
+    }
     return;
   }
 }
@@ -637,6 +732,7 @@ static void setTab(int t) {
   invalidateLines();
   if (t == T_SOL) solFresh();
   else if (t == T_PAT) patFresh();
+  else if (t == T_SHOW) showFresh();
   else { clearContent(); homeFresh(); }
 }
 
@@ -675,6 +771,7 @@ static void onTouch(int x, int y, uint32_t ms) {
   if (tab == T_HOME) touchHome(x, y, ms);
   else if (tab == T_SOL) touchSol(x, y);
   else if (tab == T_PAT) touchPat(x, y);
+  else if (tab == T_SHOW) touchShow(x, y, ms);
 }
 
 void uiTask(void*) {
@@ -701,6 +798,7 @@ void uiTask(void*) {
     // SOLENOIDS and PATTERNS every pass (strike flash, step counter); HOME a few times a second
     if (tab == T_SOL) drawSol(ms);
     else if (tab == T_PAT) drawPat();
+    else if (tab == T_SHOW) drawShow(ms);
     else if (tSlow == 0 || ms - tSlow >= 250) { tSlow = ms | 1; drawHome(); }
     vTaskDelay(pdMS_TO_TICKS(40));
   }

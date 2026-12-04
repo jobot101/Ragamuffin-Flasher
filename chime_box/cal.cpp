@@ -52,12 +52,8 @@ static bool waitMs(uint32_t ms) {
 
 static bool piezoSet() { return cfg.pzPin >= 0 && adcPin(cfg.pzPin); }
 
-// A pin with another job (MIDI, button, tester, 24 V sense, a foot pedal): the piezo scan never reads it.
-static bool pinInUse(int p) {
-  if (p == cfg.midiPin || p == cfg.btnPin || p == cfg.solPin || p == cfg.pwrPin) return true;
-  for (int k = 0; k < NUM_PEDALS; k++) if (p == cfg.pedalPin[k]) return true;
-  return false;
-}
+// A pin with another job (button, tester, 24 V sense): the piezo scan never reads it.
+static bool pinInUse(int p) { return p == cfg.btnPin || p == cfg.solPin || p == cfg.pwrPin; }
 
 // Piezo peak-to-peak over ms, yielding every 10 ms.
 static uint16_t readPeak(int pin, uint32_t ms) {
@@ -97,6 +93,7 @@ static void runSweep(int i) {
     return;
   }
   bool pz = piezoSet();
+  bool mic = !pz && micReady();    // no piezo: listen on the BOX's own mics instead
   uint32_t cap = outCap(i);
   // Tubes start at 3 ms. A small solenoid (or anything whose softest is already under 3 ms) starts at the 1 ms
   // floor, so its real softest pulse can be found; with a short cap it steps 0.5 ms (both fit SWEEP_MAX).
@@ -104,20 +101,25 @@ static void runSweep(int i) {
   uint32_t us = small ? MIN_PULSE_US : 3000;
   if (cap < us) us = cap;
   uint32_t step = (small && (cap - us) / 500 + 1 <= (uint32_t)SWEEP_MAX) ? 500 : 1000;
+  while ((cap - us) / step + 1 > (uint32_t)SWEEP_MAX) step += 1000;   // long caps (up to 60 ms): wider steps, same 32
   int total = (int)((cap - us) / step) + 1;
   if (total > SWEEP_MAX) total = SWEEP_MAX;
   evlog("cal: sweep out %d (%s) %.1f..%.1f ms by %.1f%s", i + 1, outLabel(i).c_str(), us / 1000.0, cap / 1000.0,
-        step / 1000.0, pz ? "" : ", no piezo");
-  vernaSay(V_CAL_MIN);           // "listen for the first clean strike, then tap min"
+        step / 1000.0, pz ? "" : mic ? ", BOX mic" : ", no piezo");
   bool done = true;
   for (; us <= cap && sweepN < SWEEP_MAX; us += step) {
     if (stopNow()) { done = false; break; }
     sweepCur = us;
     snprintf(calMsg, sizeof calMsg, "Sweep out %d: %.1f ms (%d of %d)%s", i + 1, us / 1000.0,
-             (int)sweepN + 1, total, pz ? "" : ", listen");
+             (int)sweepN + 1, total, (pz || mic) ? "" : ", listen");
+    if (mic) {
+      micPeakReset();
+    }
     sendMsg(M_EXACT, (uint8_t)i, 100, us);
     if (!waitMs((uint32_t)cfg.latUs / 1000 + 25)) { done = false; break; }
-    uint16_t pk = pz ? readPeak(cfg.pzPin, 150) : 0;
+    uint16_t pk = 0;
+    if (pz) pk = readPeak(cfg.pzPin, 150);
+    else if (mic) { if (!waitMs(170)) { done = false; break; } pk = micPeak(); }
     int n = sweepN;
     sweepSteps[n].us = (uint16_t)us;
     sweepSteps[n].peak = pk;
@@ -128,7 +130,6 @@ static void runSweep(int i) {
   if (done) {
     snprintf(calMsg, sizeof calMsg, "Sweep out %d done: %d steps", i + 1, (int)sweepN);
     evlog("cal: sweep out %d done, %d steps", i + 1, (int)sweepN);
-    vernaSay(V_CAL_DONE);        // V_CAL_FULL follows from net.cpp when min is set for this output
   } else {
     snprintf(calMsg, sizeof calMsg, "Sweep out %d %s after %d steps", i + 1, whyStop(), (int)sweepN);
     evlog("cal: sweep out %d %s after %d steps", i + 1, whyStop(), (int)sweepN);
@@ -231,7 +232,6 @@ static void runTune(int i) {
     char m[40];
     snprintf(m, sizeof m, "no signal (p-p %d)", hi > lo ? hi - lo : 0);
     tuneFail(i, m);
-    vernaSay(V_TUNE_NO_SIGNAL);
     return;
   }
 
@@ -274,7 +274,6 @@ static void runTune(int i) {
     char m[40];
     snprintf(m, sizeof m, "no clear pitch (best %.2f)", (double)mn);
     tuneFail(i, m);
-    vernaSay(V_TUNE_NO_SIGNAL);  // "I couldn't hear that one": no pitch to judge
     return;
   }
   float bt = (float)best;
@@ -300,14 +299,10 @@ static void runTune(int i) {
            (double)hz, PC[outs[i].note % 12]);
   evlog("cal: tune out %d: %.1f Hz, %s %+d c vs %s (%.0f S/s)", i + 1, (double)hz, PC[pc], (int)tuneCents,
         PC[outs[i].note % 12], (double)rate);
-  // Spoken result: within 8 cents "right on", 8..25 "a touch" sharp/flat, over 25 sharp/flat.
-  int c = tuneCents, ac = c < 0 ? -c : c;
-  vernaSay(ac <= 8 ? V_TUNE_ON : ac <= 25 ? (c > 0 ? V_TUNE_TOUCH_SHARP : V_TUNE_TOUCH_FLAT)
-                                          : (c > 0 ? V_TUNE_SHARP : V_TUNE_FLAT));
 }
 
 // ---------------- piezo pin scan ----------------
-// Reads every ADC header pin that has no other job (MIDI, button, tester, power sense, pedals) for 3 s. Never touches a pin in use:
+// Reads every ADC header pin that has no other job (button, tester, power sense) for 3 s. Never touches a pin in use:
 // an analogRead would take it over, and on the tester pin that could leave the MOSFET gate floating.
 static void runPzScan() {
   pzDone = 0;

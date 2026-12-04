@@ -35,11 +35,11 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
 - **`drumseq/`:** the drum sequencer: phone page, USB + DIN MIDI, solenoids through the Adafruit MCP23017 driver at 0x20 (SDA 8 / SCL 9). Start with `drumseq/HANDOFF.md`. Flasher button **Drum** (red), published to `drum/`.
 - **`drumpad/`:** the 4-piezo drum pad on a XIAO ESP32-S3. It is the pin finder for now (results on the pad's OLED). Start with `drumpad/HANDOFF.md`. Flasher button **Drum pad** (green), published to `pad/`.
 - **`hexapod/`:** the hexapod servo tester (Freenove board, 2x PCA9685) on an ESP32-S3 N16R8, plus a PC slider controller in `hexapod/controller/`. Start with `hexapod/HANDOFF.md`. Flasher button **Servos** (blue), published to `servo/`.
-- **`chime_box/`:** the hall chimes' control firmware on the original **ESP32-S3-BOX** (TT21100 touch, ILI9342C, ES8311 speaker) and its dock. Modular since 2026-11-08:
+- **`chime_box/`:** the hall chimes' control firmware on the original **ESP32-S3-BOX** (TT21100 touch, ILI9342C, ES8311 speaker) and its dock. Modular since 2026-11-08. **Solenoids only since 2026-11-20** (owner: "chimes driven by a sequencer machine and app"): Verna's voice, MIDI in, pedals, arm, radar and CSI are gone; don't add them back. Published from the BOX's local builds on 2026-12-04:
   - **Read first:**
     - `chimes.h` is the shared contract.
     - `DESIGN.md` is the spec and the safety rules.
-    - `ROUND2.md` covers Verna's prompts, power sense, wear, MIDI record, presets and pedals.
+    - `ROUND2.md` covers power sense, wear, record and presets (its Verna/MIDI/pedal parts are history).
     - `BRAND-UI.md` is the Ragamuffin Workshop look.
   - **Modules:**
     - `core.cpp`: core 1, the only code that writes a coil.
@@ -49,15 +49,19 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
     - `testpage.cpp`: `/test`, which cycles through every connected solenoid.
     - `cal.cpp`: sweep, tune and walk.
     - `ui.cpp`: the screen, HOME / COILS / PLAY / PANIC.
-    - `audio.cpp`: Verna on the speaker.
-  - **Generated files:** `verna_lines.cpp` and `presets.cpp` (the Tribe of Abraham presets, MIT). Regenerate them with `chime_box/tools/`; never hand-edit them.
+    - `audio.cpp`: the BOX speaker (PC music stream) and mics (calibration sweep, `/mic` stream to the PC).
+    - `stream.cpp`: the PC music stream (UDP), strikes timed on the speaker's sample clock.
+    - `show.cpp`: whole songs stored on FAT (`/song`), played from the BOX with no PC.
+    - `simple.cpp`: the simple big-button page at `/` (the full page is at `/full`).
+    - `lights.cpp`: WS2812 lights that follow the beat (24-LED ring on G39, 8x32 panel on G12); read-only on strikes.
+  - **Generated files:** `presets.cpp` (the Tribe of Abraham presets, MIT). Regenerate them with `chime_box/tools/`; never hand-edit them.
   - **Pins:**
     - Drivers: MCP23017 0x20–0x27 on SDA 41 / SCL 40, up to 64 outputs. Outputs 1–25 are the tubes.
-    - MIDI on G14 (44 can be chosen instead). Panel PANIC button on G10. BOOT is panic.
+    - Panel PANIC button on G10. BOOT is panic. Lights on G39 (ring) and G12 (panel).
     - The tester MOSFET is on G9. Never put a pull-up (pedal, power sense or button) on G9.
     - The BOX's own pins are LCD 4/5/6/7/45/48, I2C 8/18, touch INT 3 and audio 2/15/16/17/46/47. Never use them for anything else.
   - **Safety:**
-    - A 30 ms hard cap, with no hold anywhere.
+    - A 60 ms hard cap (`HARD_CAP_US`, raised from 30 by the owner on 2026-11-20 for the kick), each output's own cap below it, no hold anywhere.
     - A supply budget in mA, a heat bucket per coil, and an off gap before the next strike.
     - A flash-write hold around every NVS or OTA write.
     - Everything off at boot (`driversOffNow` first) and on panic.
@@ -66,7 +70,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
   - **Local OTA from the PC:**
 
     ```
-    curl -F "f=@chime_box.ino.bin" http://192.168.1.31/update
+    curl -F "f=@chime_box.ino.bin" http://hall-chimes.local/update
     ```
 
     After it, check `/status` `fw`.

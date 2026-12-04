@@ -53,7 +53,7 @@ struct OutCfg {               // stored as one NVS blob "outs"; size change -> d
 extern OutCfg outs[MAX_OUT];
 
 // ---------------- safety limits (no setting can go past these) ----------------
-constexpr uint32_t HARD_CAP_US  = 30000;   // owner's rule: short fast taps only, never a long push, no hold
+constexpr uint32_t HARD_CAP_US  = 60000;   // owner's rule: taps only, no hold. Raised 30 -> 60 ms 2026-11-20 for the big drum kick; each output keeps its own cap
 constexpr uint32_t MIN_PULSE_US = 1000;
 constexpr uint32_t REARM_US     = 25000;   // min gap between strikes on one output
 constexpr uint32_t STALE_US     = 60000;   // a queued strike this late is dropped AND logged
@@ -72,23 +72,15 @@ struct Cfg {
   int   capUs    = 30000;  // global per-strike cap (3000..HARD_CAP_US)
   int   supplyMa = 1500;   // 24 V supply current budget (RID-50A label still to be read)
   int   portB    = 0;      // driver outputs on MCP port A (0) or B (1), all boards; change only via M_PORT
-  int   midiCh   = 0;      // 0 = omni, 1..16
   float gamma    = 1.6f;   // pulse = min + (full - min) * (vel/127)^gamma
   int   fold     = 0;      // a note no output answers is folded by octaves into 48..72
   int   latUs    = 12000;  // fixed scheduling latency (0..30000)
   int   solo     = 0;      // 0 = all outputs; n = only output n (1-based) may fire (bench bring-up)
   int   trig     = 0;      // contact triggers on 0x20 port B; change only via M_TRIG (core 1 owns it)
   int   solMs    = 12;     // tester pulse ms
-  // round 2, live:
-  int     voice = 1, voiceVol = 70;                // Verna's prompts on the BOX speaker, volume 0..100
-  int     cc64Act = 0;                             // PedalAct for a MIDI sustain pedal (CC64 >= 64 = press), 0 = none
-  uint8_t pedalAct[4] = {0, 0, 0, 0};              // PedalAct per foot pedal
-  uint8_t pedalOut[4] = {0, 0, 0, 0};              // output index a P_STRIKE pedal strikes
   // applied at boot only (saving restarts the board):
-  int   midiPin = 14, btnPin = 10, solPin = 9, solInv = 0, pzPin = -1;
+  int   btnPin = 10, solPin = 9, solInv = 0, pzPin = -1;
   int   pwrPin = -1;                               // round 2: 24 V sense (100k/15k divider), HIGH = power, -1 = none
-  int   pedalPin[4] = {-1, -1, -1, -1};            // round 2: foot pedal inputs (header pins), -1 = none
-  int   pedalInv[4] = {0, 0, 0, 0};                // 0 = auto (released level sampled at boot), 1 = pressed HIGH, 2 = LOW
 };
 extern Cfg cfg;
 extern String staSsid, staPass, apPass, mqttHost, mqttUser, mqttPass;
@@ -105,8 +97,8 @@ enum : uint8_t {
   M_TRIG,    // a = 0/1: triggers off/on, re-init
   M_DEMO,    // a = song 1..NUM_SONGS, 0 = stop
   M_SEQ,     // a = slot 0..SEQ_SLOTS-1 to play, 255 = stop
-  M_REC,     // round 2: a = slot 0..SEQ_SLOTS-1 to arm MIDI record, 255 = stop recording
-  M_PEDAL,   // round 2: a = PedalAct to run now (the page/screen/serial can fire a pedal action), v = pedal 0..3
+  M_REC,     // round 2: a = slot 0..SEQ_SLOTS-1 to arm note record, 255 = stop recording
+  M_SHOW,    // a = show slot 0..SHOW_SLOTS-1 to play from showBuf (loaded by show.cpp), 255 = stop
 };
 struct Msg { uint8_t kind, a, v; uint32_t us, t0; };
 struct NoteMsg { uint8_t note, vel; };          // played notes -> MQTT
@@ -136,10 +128,10 @@ extern volatile float    heat[MAX_OUT];         // bucket, ms
 extern volatile uint32_t strikes[MAX_OUT], refusedAt[MAX_OUT];   // refusedAt: millis()|1 of last heat refusal
 extern volatile uint8_t  qn, qPeak, coilsOn;
 extern volatile int      maOn;                  // sum of mA of coils on now
-extern volatile uint32_t nPlayed, nDropped, nHeat, nFault, nClamped, nPanics, nWatchdog, nMidi;
+extern volatile uint32_t nPlayed, nDropped, nHeat, nFault, nClamped, nPanics, nWatchdog;
 extern volatile uint16_t lastPlayed;            // output index << 8 | vel
 extern volatile uint32_t lastPlayedMs;
-extern volatile bool     muted, updating, sustain;
+extern volatile bool     muted, updating;
 extern volatile uint8_t  panicReq;              // bit 0 panic, bit 1 also mute (set by requestPanic)
 extern const char* volatile panicSrc;
 extern volatile uint32_t solTaps;
@@ -152,7 +144,7 @@ struct Song { const char* name; const DN* n; uint16_t count; uint16_t eighthMs; 
 extern const Song SONGS[];  extern const int NUM_SONGS;   // Westminster Quarters, Amazing Grace (F), Ode to Joy
 extern volatile int demoSong;                   // 0 = none, else 1..NUM_SONGS
 
-constexpr int SEQ_SLOTS = 4, SEQ_ROWS = 12, SEQ_STEPS = 32;
+constexpr int SEQ_SLOTS = 12, SEQ_ROWS = 12, SEQ_STEPS = 32;
 constexpr uint8_t SEQ_NONE = 255;
 struct Pattern {              // NVS blob "pat0".."pat3"; size change -> defaults
   char    name[12];
@@ -168,12 +160,43 @@ struct Pattern {              // NVS blob "pat0".."pat3"; size change -> default
 extern Pattern pats[SEQ_SLOTS];
 extern volatile int seqSlot;                    // playing slot, -1 = stopped
 extern volatile int seqStep;                    // step playing now (for the cursor)
+extern volatile int seqNext;                    // a beat queued to come in at the next bar line, -1 = none
+extern volatile int seqSwingAdj;                // live swing offset (knob held), -50..50 %, added to every pattern; not saved
+extern volatile int seqBpmAdj;                  // live tempo offset (knob), -60..60 BPM, added to every pattern; not saved
+extern volatile uint64_t seqMuteOuts;           // live: outputs (bit = index) the playing beat leaves out; cleared on stop
+extern volatile int seqFill;                    // live: 1 = a fill is asked for (end of this bar), 2 = playing it
+extern volatile int seqBpmNow;                  // tempo playing now (after intro / glide / offset)
 // Edit tracking (core 0): the page re-reads /outs or /seq when a revision moves, and both the page and the screen
 // show "unsaved" from patDirty. Every edit of outs[] calls outsEdited(), every pattern edit patEdited(slot).
 extern volatile uint32_t outsRev, patRev[SEQ_SLOTS];
 extern volatile bool     patDirty[SEQ_SLOTS];   // edited since its last successful save
 void outsEdited();
 void patEdited(int slot);
+
+// ---------------- shows: whole songs stored on the FAT partition, played with no PC (show.cpp + core.cpp) ----------
+// A show is a list of hits at exact times: { ms from the start, output, velocity, exact pulse }. pulse us = 0 means
+// "use the velocity curve" (outs[] min/full and cfg.gamma); otherwise that exact length (bell articulations), still
+// clamped by fire(). Files /showN.bin (ShowHdr then ShowEv[n]); show.cpp loads one into showBuf (PSRAM) while the
+// BOX is quiet, then sends M_SHOW; core 1 walks it through the normal strike queue (every limit applies).
+constexpr int      SHOW_SLOTS  = 16;
+constexpr uint32_t SHOW_MAX_EV = 40000;             // 320 KB of PSRAM
+constexpr uint32_t SHOW_MAX_MS = 30UL * 60 * 1000;  // 30 minutes
+struct ShowEv  { uint32_t tMs; uint8_t out; uint8_t vel; uint16_t us; };   // out 0-based; us 0 = velocity curve
+struct ShowHdr { char magic[4]; uint32_t n, lenMs; char name[32]; };       // magic "RSH1"
+extern ShowEv* showBuf;                             // SHOW_MAX_EV events, allocated once by showsInit()
+extern volatile uint32_t showN;                     // events in showBuf
+extern volatile bool     showReady;                 // core 0 clears it before touching showBuf; core 1 stops on false
+extern volatile int      showOn;                    // core 1: show slot playing, -1 = none
+extern volatile uint32_t showPosMs;                 // core 1: where the playing show is
+void   showsInit();                                 // setup(), after loadCfg() (FFat mounted): index + PSRAM buffer
+int    showFind(const char* name);                  // slot of that name, -1
+bool   showPlay(int slot, char* why, size_t n);     // core 0: stop anything playing, load, start (false + why)
+void   showStop();                                  // core 0
+int    showSave(const char* name, const char* text, size_t len, char* why, size_t n);   // core 0: slot, or -1 + why
+bool   showDelete(int slot, char* why, size_t n);
+String showsJson();
+const char* showName(int slot);                     // "" when the slot is empty
+uint32_t showLen(int slot);                         // ms
 
 // ---------------- calibration / tuning task (cal.cpp, core 0) ----------------
 enum : int { CAL_IDLE = 0, CAL_SWEEP = 1, CAL_TUNE = 2, CAL_PZSCAN = 3, CAL_WALK = 4 };
@@ -211,7 +234,7 @@ String   outLabel(int i);                       // name, or "out N" when the nam
 void   loadCfg();                               // read only: settings, outputs, patterns, WiFi/MQTT strings; pins
 void   nvsTidy();                               // core 0, once after boot: removes stale keys (a write, so held)
 bool   saveCfg();                               // the live settings in Cfg (not pins)
-bool   savePins(int midi, int btn, int sol, int inv, int pz);   // validated by the caller
+bool   savePins(int btn, int sol, int inv, int pz, int pwr);    // every boot-only pin; validated by the caller
 bool   saveOuts();
 bool   savePattern(int slot);                   // clears patDirty[slot] on success
 void   saveWifi(const String& ssid, const String& pass);       // also (re)starts the join
@@ -224,19 +247,50 @@ bool   hdrPin(int p);
 bool   adcPin(int p);
 
 // ================= ROUND 2 (spec: ROUND2.md) =================
-// ---- Verna's spoken prompts on the BOX speaker (audio.cpp; data in verna_lines.cpp, generated) ----
-enum VernaLine : uint8_t { V_READY, V_NO_POWER, V_POWER_BACK, V_MUTED, V_UNMUTED, V_PANIC, V_NO_DRIVER, V_TOO_HOT,
-  V_NOT_SET_UP, V_UPDATING, V_TUNE_ON, V_TUNE_TOUCH_SHARP, V_TUNE_TOUCH_FLAT, V_TUNE_SHARP, V_TUNE_FLAT,
-  V_TUNE_NO_SIGNAL, V_CAL_MIN, V_CAL_FULL, V_CAL_DONE, V_PATTERN_SAVED, V_BOARD_BACK_1, V_BOARD_BACK_2,
-  V_BOARD_BACK_3, V_BOARD_BACK_4, V_BOARD_BACK_5, V_BOARD_BACK_6, V_BOARD_BACK_7, V_BOARD_BACK_8, V_WEAR_CHECK,
-  V_REC_START, V_REC_SAVED, V_REC_STOP, V_COUNT };
-struct VernaClip { const char* key; const char* text; const uint8_t* pcm; uint32_t n; };   // pcm = 8-bit mu-law, 16 kHz
-extern const VernaClip VERNA[V_COUNT];
-void vernaSay(uint8_t line);                    // any core, never blocks; rate-limited (same line 20 s, any 3 s)
+// ---- the BOX's audio: ES8311 speaker (the music stream's sample clock) and ES7210 mics (audio.cpp) ----
 void audioInitCodec();                          // uiTask only, once, right after lcd.init() (shares lgfx's I2C port)
 void audioTask(void*);                          // core 0, created in setup()
-extern volatile int vernaPlaying;               // line playing now, -1 = quiet
-extern volatile uint32_t vernaCount;
+void lightsTask(void*);                         // core 0 (lights.cpp): WS2812 ring G39 + 8x32 panel G12, reads strikes[] only
+extern volatile uint8_t lightsBright;           // 0..255, /lights?b=
+extern volatile bool    lightsTest;             // /lights?test=1: colour sweep, then panel rows one by one
+extern volatile uint16_t lightsRingN;           // pixels on G39 (ring or neon flex), 1..2400, NVS "lrn"
+bool saveLightsN(int n);                        // config.cpp: keep it in NVS
+extern volatile uint8_t lightsMap;              // panel wiring 0..3, /lights?map=
+extern volatile uint8_t lightsMode;             // look 0..3, 255 = auto, /lights?mode=
+extern volatile uint32_t lightsSent, lightsFail; // RMT frames written / refused
+// The BOX's own mics (ES7210, I2S DIN 16), read by audioTask. The sweep uses them
+// when no piezo pin is set.
+void     micInit();                             // from audioInitCodec (uiTask)
+bool     micReady();
+void     micPeakReset();                        // then micPeak() = largest |sample| since, 0..32767
+uint16_t micPeak();
+uint16_t micLevel();                            // decaying level, for /status
+uint32_t micClipCount();
+// /mic: the mics streamed to the PC over UDP (16 kHz mono, "RMIC" packets, format in audio.cpp), for note tests
+void     micStreamStart(uint32_t ip, uint16_t port, uint32_t secs);
+void     micStreamStop();
+String   micStreamJson();
+
+// ---- music stream: PC audio on the BOX speaker, strikes timed on its sample clock (stream.cpp; DESIGN.md "Music stream") ----
+// UDP STREAM_PORT, little-endian packets: "RMS1", u8 kind, u8 gain (0..255), u16 stream id (not 0), then
+//   kind 0 START   nothing more: a new id resets the player and buffers 300 ms before it plays
+//   kind 1 AUDIO   u32 first sample, then int16 mono samples at STREAM_RATE (<= 700 per packet)
+//   kind 2 STRIKES u8 count, then count x { u32 sample, u16 strike id, u8 output (1-based), u8 0, u16 pulse us }
+//   kind 3 END     u32 total samples
+// Repeats are harmless (same sample / same strike id). A strike fires when its sample reaches the speaker
+// (+STREAM_Q_US for the I2S DMA queue) as sendMsg(M_EXACT): core 1 applies every limit as usual. Muted = refused.
+constexpr uint16_t STREAM_PORT = 47710;
+constexpr uint32_t STREAM_RATE = 16000;
+constexpr uint32_t STREAM_Q_US = 5 * 240 * 1000000UL / STREAM_RATE;   // 5 of the 6 x 240-frame DMA buffers ahead
+void streamBegin();                             // netTask, once, after WiFi.mode(): UDP listener + strike task
+int  streamPoll(bool canPlay);                  // audioTask: 0 idle, 1 buffering, 2 playing
+void streamRead(int16_t* mono, int n);          // audioTask: next n samples
+void streamWrote(uint32_t tUs);                 // audioTask: right after i2s.write returns
+int  streamState();
+uint32_t streamPlayPos();                        // next sample to the speaker, 0xFFFFFFFF when not playing
+uint16_t streamId();
+int32_t streamBufMs();
+extern volatile uint32_t streamFired, streamLate, streamUnder, streamPkts;
 
 // ---- 24 V power sense (core 1) ----
 extern volatile int pwrState;                   // -1 = no sense pin, 0 = no 24 V, 1 = 24 V present (100 ms debounce)
@@ -258,24 +312,16 @@ extern const TimeSig TIME_SIGS[NUM_TS];         // 4/4 3/4 6/8 5/4 7/8 9/8 12/8 
 struct DrumPreset { const char* name; const char* desc; uint8_t ts, bpm, swing, rows, steps; uint8_t role[5]; const uint8_t* lv; };
 extern const DrumPreset PRESETS[];  extern const int NUM_PRESETS;   // lv = rows*steps levels 0 off 1 ghost 2 medium 3 accent
 void loadPreset(int slot, int preset);          // core 0 (config.cpp): fills pats[slot], rows matched by outs[].role
-extern volatile int curSlot;                    // the slot the page/screen/pedals work on (0..SEQ_SLOTS-1), NVS "cur"
+extern volatile int curSlot;                    // the slot the page/screen work on (0..SEQ_SLOTS-1), NVS "cur"
 
-// ---- MIDI record (core 1) ----
+// ---- note record into a pattern (core 1): notes from the page/screen/MQTT ----
 extern volatile int recSlot;                    // -1 = off, else the slot armed/recording
 extern volatile int recState;                   // 0 off, 1 armed (waits for the first note), 2 recording, 3 done: core 0 saves
 extern volatile int recNotes;                   // notes written in this take
 
-// ---- foot pedals (core 1) ----
-constexpr int NUM_PEDALS = 4;
-enum PedalAct : uint8_t { P_NONE, P_PLAYSTOP, P_NEXT, P_PREV, P_TAP, P_REC, P_STRIKE, P_PANIC, P_COUNT };
-extern const char* const PEDAL_ACT_NAMES[P_COUNT];   // "none","play/stop","next pattern","prev pattern","tap tempo",
-                                                     // "record","strike","panic"   (config.cpp)
 // The test cycle (one walk through every connected output) is started from the SCREEN only (TEST ALL on the STAT and
 // OUTS tabs, ui.cpp, core 0): if (!calBusy()) { calOut = 0; calCmd = CAL_WALK; } else calAbort = true;
-// and from the /test page. There is no physical button or pedal action for it (owner's choice).
-extern volatile uint8_t pedalDown[NUM_PEDALS];
-bool savePinsR2(int midi, int btn, int sol, int inv, int pz, int pwr, const int ped[NUM_PEDALS], const int pedInv[NUM_PEDALS]);
-                                                // config.cpp: every boot-only pin in one write (savePins keeps the R2 pins)
+// and from the /test page. There is no physical button for it (owner's choice).
 extern volatile int walkVel, walkGapMs;         // cal.cpp: the next walk's velocity / gap; back to 100 / 450 after each walk
 
 // ---------------- module entry points ----------------
@@ -289,4 +335,5 @@ String statusJson();
 extern volatile bool apOn;
 void uiTask(void*);                             // core 0: the BOX screen
 extern const char PAGE[];                       // page.cpp: the phone page (PROGMEM)
+extern const char SIMPLE_PAGE[];                // simple.cpp: "/", big buttons only (the full page is /full)
 extern const char TEST_PAGE[];                  // testpage.cpp: /test, cycle once through every connected solenoid

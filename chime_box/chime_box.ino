@@ -21,11 +21,13 @@ void setup() {
   netToChimes = xQueueCreate(64, sizeof(Msg));
   chimesToNet = xQueueCreate(32, sizeof(NoteMsg));
   loadCfg();      // NVS read only (no flash write): settings, outputs, patterns, pins
+  showsInit();    // stored shows (FAT, read only) and their PSRAM play buffer
   coreSetup();    // everything off again: tester pin, every driver found (off-first init); then inputs and MIDI
   xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(uiTask,  "ui",  10240, nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(calTask, "cal", 8192,  nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 1, nullptr, 0);   // Verna's prompts (codec set up by uiTask)
+  xTaskCreatePinnedToCore(lightsTask, "lights", 4096, nullptr, 1, nullptr, 0); // LED ring on G39, flashes with strikes
 }
 
 void loop() { coreLoop(); }   // core 1: MIDI, buttons, scheduler, every coil write

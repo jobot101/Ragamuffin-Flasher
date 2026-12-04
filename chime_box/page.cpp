@@ -81,7 +81,7 @@ table.t{width:100%;border-collapse:collapse}table.t td{padding:5px 2px;border-to
 #log{white-space:pre-wrap;word-break:break-word;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:8px}
 #tres{font:28px var(--f-mono);color:var(--ink);text-align:center;margin:12px 0}
 .ban{display:none;margin-top:8px;padding:9px 12px;border:1px solid var(--bad);border-radius:6px;background:var(--bad-soft);color:var(--bad);font-weight:700;text-align:center}.ban.on{display:block}
-#spk{display:none;color:var(--ink)}#spk.on{display:inline-flex;align-items:center;gap:4px}#spk svg{width:14px;height:14px}
+
 .n1{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.n2{display:block;white-space:normal;font:12px/1.35 var(--f-mono);color:var(--muted)}
 .chk{display:none;font:700 10px/16px var(--f-mono);font-style:normal;letter-spacing:.1em;color:var(--warn);border:1px solid var(--warn);border-radius:3px;padding:0 4px;margin-right:6px;vertical-align:1px}.chk.on{display:inline}
 .rec{display:flex;align-items:center;justify-content:center;gap:8px;background:transparent;border-color:var(--muted)}.rec::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--line);flex:none}
@@ -98,12 +98,17 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 </style></head><body><main>
 <header><div class="brand"><span id="emb"></span><div><div class="ws">RAGAMUFFIN WORKSHOP</div><h1>Hall Chimes <small id="fw"></small></h1></div></div>
 <div class="row"><button id="panic">PANIC</button><button id="mute">Mute</button></div>
-<div class="stl"><i class="lamp" id="lsum"></i><div id="sum">…</div><span class="lm" id="spk" title="Verna is speaking"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M2 6h3l4-3v10l-4-3H2z"/><path d="M11 5.5q1.6 2.5 0 5M12.8 3.8q3 4.2 0 8.4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><i class="lamp gold"></i></span><span class="mono lm"><i class="lamp" id="lmidi"></i> MIDI</span></div>
+<div class="stl"><i class="lamp" id="lsum"></i><div id="sum">…</div></div>
 <div class="ban" id="nov">No 24 V: plug in the power supply</div><div id="msg"></div><nav id="nav"></nav></header>
 
 <section class="tab" id="t-play">
 <div class="card"><label>strength <b id="vv">100</b></label><input type="range" id="vel" min="1" max="127" value="100">
 <div id="keys"></div></div>
+<div class="card"><h2>Shows <small class="note">whole songs kept on the BOX</small></h2><div id="shl"></div>
+<div class="row"><button id="shstop">Stop show</button></div>
+<p class="note">Add a show: pick a MIDI file (.mid, drum notes) or a hit list (.txt: <span class="mono">ms output velocity [pulse ms]</span> per line). Same name replaces it.</p>
+<label>file <input type="file" id="shf" accept=".mid,.midi,.txt,.csv"></label><label>name <input id="shn" maxlength="31"></label>
+<div class="row"><button class="acc" id="shup">Upload show</button></div><div id="shmsg" class="note"></div></div>
 <div class="card"><h2>Tunes</h2><div id="songs"></div><div class="row"><button id="dstop">Stop</button><button id="walk">Walk all</button></div>
 <div class="row"><a class="btn" href="/test">Test all solenoids</a></div></div>
 <div class="card"><h2>Tester</h2><div id="tst" class="note"></div><div class="row"><button class="acc" id="tap">TAP</button></div></div>
@@ -118,19 +123,19 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 
 <section class="tab" id="t-prog">
 <div class="card"><h2>Program chimes or beats</h2>
-<label>pattern <select id="slot"><option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option></select></label>
+<label>pattern <select id="slot"><option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option><option value="4">5</option><option value="5">6</option><option value="6">7</option><option value="7">8</option><option value="8">9</option><option value="9">10</option><option value="10">11</option><option value="11">12</option></select></label>
 <label>name <input id="pn" maxlength="11"></label>
 <label>time signature <select id="pts"></select></label>
 <label>steps <input id="pst" type="number" min="1" max="32"></label>
 <label>tempo (bpm) <input id="pbpm" type="number" min="30" max="240"></label>
 <label>swing <b id="pswv">0 %</b></label><input type="range" id="psw" min="0" max="75" value="0">
 <label>loop <input id="plp" type="checkbox"></label>
-<div class="row"><button class="acc" id="pplay">Play</button><button id="pstop">Stop</button><button class="rec" id="prec">REC</button></div>
+<div class="row"><button class="acc" id="pplay">Play</button><button class="acc" id="pintro">Intro</button><button id="pstop">Stop</button><button class="rec" id="prec">REC</button></div>
 <div id="precs" class="mono"></div>
 <div id="grid"></div>
 <div class="row"><button id="psave">Save</button><button id="pclr">Clear</button></div>
 <details><summary>Row instruments</summary><div id="rroles"></div></details>
-<p class="note">Each row strikes one output; each column is one step, with a stronger rule at each beat group. Tap a cell: off, ghost (60), medium (100), accent (127), off. Right-click or long-press clears it. Space plays and stops. REC records MIDI notes into this pattern: while it plays they land on the nearest step; when stopped, the first note starts one pass. Edits play straight away; Save keeps them after a restart.</p></div>
+<p class="note">Each row strikes one output; each column is one step, with a stronger rule at each beat group. Tap a cell: off, ghost (60), medium (100), accent (127), off. Right-click or long-press clears it. Space plays and stops. REC records the notes you play (keys here or on the screen) into this pattern: while it plays they land on the nearest step; when stopped, the first note starts one pass. Edits play straight away; Save keeps them after a restart.</p></div>
 <div class="card"><h2>Presets <small class="note">world rhythms</small></h2>
 <label>preset <select id="ppre"><option>loading…</option></select></label>
 <div id="pdesc" class="note"></div><div id="pmeta" class="mono"></div>
@@ -146,7 +151,7 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 <div class="row"><button id="ctmi">Try softest</button><button id="ctfu">Try hardest</button></div>
 <div class="row"><button class="acc" id="csv">Save</button><button id="cdf">Defaults</button></div>
 <div class="row"><button id="ccp">Copy to all of this kind</button></div>
-<p class="note">Softest: the shortest tap that still sounds. Hardest: where it stops getting louder. Nothing goes past the cap, 30 ms at most.</p></div>
+<p class="note">Softest: the shortest tap that still sounds. Hardest: where it stops getting louder. Nothing goes past the cap, 60 ms at most.</p></div>
 <div class="card"><h2>Sweep</h2><p class="note">Strikes it from soft to its cap, about one a second: tubes from 3 ms in 1 ms steps; small solenoids (or a softest under 3 ms) from 1 ms, in 0.5 ms steps when the cap is short. Then tap a step to use it.</p>
 <div class="row"><button class="acc" id="csw">Sweep</button><button id="cst">Stop</button></div>
 <div class="row"><button id="csm">tap sets softest</button><button id="csf">tap sets hardest</button></div>
@@ -177,18 +182,15 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 <label>driver outputs on <select id="sport"><option value="0">port A</option><option value="1">port B</option></select></label>
 <label>only output (0 = all) <input id="ssolo" type="number" min="0" max="64"></label>
 <div class="row"><button class="acc" id="sv1">Save</button></div>
-<p class="note">No setting goes past 30 ms: short taps only, never a hold. "Only output" is for bench bring-up.</p></div>
-<div class="card"><h2>MIDI</h2>
-<label>channel (0 = all) <input id="smch" type="number" min="0" max="16"></label>
+<p class="note">No setting goes past 60 ms: short taps only, never a hold. "Only output" is for bench bring-up.</p></div>
+<div class="card"><h2>Playing</h2>
 <label>strength curve <input id="sgam" type="number" min="0.3" max="4" step="0.1"></label>
 <label>fold notes into C3..C5 <input id="sfold" type="checkbox"></label>
 <label>latency (ms) <input id="slat" type="number" min="0" max="30"></label>
 <label>contact triggers <input id="strig" type="checkbox"></label>
 <div class="row"><button class="acc" id="sv2">Save</button></div>
-<label>sustain pedal (CC64) does <select id="scc64"></select></label>
 <p class="note">Triggers are contacts to GND on board 0x20 port B (outputs on port A only). B0 to B5 strike outputs 1, 8, 13, 17, 20 and 25. B6 is panic (it mutes; hold it 1.5 s to unmute when already muted). Leave B7 unwired: it is held low.</p></div>
 <div class="card"><h2>Pins <small class="note">saving restarts</small></h2>
-<label>MIDI in <select id="pmidi"><option value="14">GPIO 14</option><option value="44">GPIO 44</option></select></label>
 <label>panic button <select id="pbtn"></select></label>
 <label>tester solenoid <select id="psol"></select></label>
 <label>tester active low <input type="checkbox" id="pinv"></label>
@@ -196,17 +198,10 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 <div class="row"><button class="acc" id="sv3">Save pins and restart</button></div>
 <label>tester pulse <b id="smsv">12 ms</b></label><input type="range" id="ssms" min="3" max="30" value="12">
 <p class="note">Each pin does one job. The tester only taps, 3 to 30 ms, then off.</p></div>
-<div class="card"><h2>Verna <small class="note">the BOX speaker</small></h2><div class="lrow"><i class="lamp" id="lvo"></i><div id="vst" class="note mono"></div></div>
-<label>speak <input type="checkbox" id="von"></label>
-<label>volume <b id="vvv">70</b></label><input type="range" id="vvol" min="0" max="100" value="70">
-<details><summary>Test each prompt</summary><div id="vt"></div></details>
-<p class="note">Verna says what the chimes need: no power, muted, too hot, a board back, tune results and the like.</p></div>
 <div class="card"><h2>Power sense <small class="note">saving restarts</small></h2><div class="lrow"><i class="lamp" id="lpw"></i><div id="pwst" class="note mono"></div></div>
 <label>sense pin <select id="ppwr"></select></label>
 <div class="row"><button class="acc" id="sv4">Save pin and restart</button></div>
-<p class="note">Wiring: <span class="mono">24 V + -&gt; 100 kOhm -&gt; pin; pin -&gt; 15 kOhm -&gt; GND; about 3.1 V when on</span>. With no 24 V nothing strikes, and the page, screen and Verna say so.</p></div>
-<div class="card"><h2>Foot pedals <small class="note">a pin change restarts</small></h2><div id="peds"></div>
-<p class="note">A foot switch on a header pin. Auto polarity reads the released level at boot, so normally-open and normally-closed pedals both work. Strike fires the output picked; the other actions work on the pattern chosen on Program.</p></div>
+<p class="note">Wiring: <span class="mono">24 V + -&gt; 100 kOhm -&gt; pin; pin -&gt; 15 kOhm -&gt; GND; about 3.1 V when on</span>. With no 24 V nothing strikes, and the page and screen say so.</p></div>
 <div class="card"><h2>Hall WiFi</h2><div class="lrow"><i class="lamp" id="lnet"></i><div id="nets" class="note mono"></div></div>
 <label>network <input id="ssid" list="aps"></label><datalist id="aps"></datalist>
 <label>password <input id="wpass" type="password"></label>
@@ -231,12 +226,9 @@ const HDR=[9,10,11,12,13,14,21,38,39,42,44],ADC=[9,10,11,12,13,14];
 const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const NN=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],nm=n=>n>0?NN[n%12]+(Math.floor(n/12)-1):'';
 const KIND=['off','tube','small solenoid','other'],KL=['off','T','S','O'],VC=[0,60,100,127];
-// round 2 tables, in the order of chimes.h: TIME_SIGS (label, steps per beat group), ROLE_NAMES, PEDAL_ACT_NAMES, VernaLine keys
+// round 2 tables, in the order of chimes.h: TIME_SIGS (label, steps per beat group), ROLE_NAMES
 const TS=[['4/4',4],['3/4',4],['6/8',6],['5/4',4],['7/8',2],['9/8',6],['12/8',6]];
 const ROLE=['','Kick','Snare','Hi-Hat','Open HH','Rim','Clap','Lo Tom','Hi Tom','Cowbell','Shaker'];
-const PACT=['none','play/stop','next pattern','prev pattern','tap tempo','record','strike','panic'],PPOL=['auto','pressed = high','pressed = low'];
-const VK=('ready no_power power_back muted unmuted panic no_driver too_hot not_set_up updating tune_on tune_touch_sharp tune_touch_flat tune_sharp tune_flat tune_no_signal cal_min cal_full cal_done pattern_saved '
- +[1,2,3,4,5,6,7,8].map(n=>'board_back_'+n).join(' ')+' wear_check rec_start rec_saved rec_stop').split(' ');
 const kf=n=>n>=1e4?(n/1000).toFixed(n>=1e5?0:1)+'k':String(n||0);
 const WHY={2:'auth expired',15:'wrong password',201:'not found (2.4 GHz only)',202:'wrong password',203:'refused',204:'wrong password',205:'refused'};
 const ms=v=>v>100?v/1000:+v,f1=v=>String(Math.round(v*10)/10);   // ms, whether a value came as us or ms
@@ -260,7 +252,7 @@ const use=i=>O[i]&&O[i].k>0&&bs(i)==1&&!(S.cfg&&S.cfg.solo&&S.cfg.solo!=i+1);
 const vel=()=>$('vel').value;
 
 // brand emblem (looks only): the rose window, 16 petals in the four glass colours, spindle hub, red/blue dashed ring
-let lampN=-1,lampM=-1;
+let lampN=-1;
 (()=>{const G=['#fdcd09','#8dad3e','#60b6e5','#c62b29'],K='#060709',ring=(c,o)=>`<circle r="47" fill="none" stroke="${c}" stroke-width="3" pathLength="32" stroke-dasharray=".8 1.2" stroke-dashoffset="${o}"/>`;let p='';
  for(let k=0;k<16;k++)p+=`<path transform="rotate(${k*22.5})" fill="${G[k%4]}" d="M-2.4-15L-6.4-34Q-7.2-40.5-3-41L0-38.4L3-41Q7.2-40.5 6.4-34L2.4-15Z"/>`;
  $('emb').innerHTML=`<svg viewBox="-50 -50 100 100" aria-hidden="true"><circle r="49.5" fill="#fff"/>${ring('#c62b29',0)}${ring('#60b6e5',1)}<circle r="43.5" fill="none" stroke="${K}" stroke-width="1.6"/><g stroke="${K}" stroke-width="1.2" stroke-linejoin="round">${p}</g><circle r="15" fill="#fff" stroke="${K}" stroke-width="1.6"/><path fill="${K}" d="M-4.5-10h9v9h-9zM-2.2-1h4.4L0 5z"/><path stroke="${K}" stroke-width="1.6" d="M-8 8h16"/></svg>`})();
@@ -277,17 +269,14 @@ function poll(){clearTimeout(timer);J('/status').then(show).catch(()=>{$('sum').
  .finally(()=>timer=setTimeout(poll,busy()?400:1000))}
 function show(j){if(!j||!j.boards)return;S=j;$('fw').textContent=j.fw;
  const m=$('mute');m.textContent=j.muted?'Muted · tap to unmute':'Mute';m.className=j.muted?'mute':'';
- // follow the working slot when the BOX screen or a pedal changes it (not over unsaved edits here)
- if(j.cur!=null&&+j.cur!=lastCur){const c=+j.cur;if((lastCur<0||!P||!P.dirty)&&c!=slot&&c>=0&&c<4){slot=c;P=null}lastCur=c}
- summary();keys();songs();outList();liveOuts();seqCursor();calShow();tuneShow();statTab();netShow();r2Show();sync();
+ // follow the working slot when the BOX screen changes it (not over unsaved edits here)
+ if(j.cur!=null&&+j.cur!=lastCur){const c=+j.cur;if((lastCur<0||!P||!P.dirty)&&c!=slot&&c>=0&&c<12){slot=c;P=null}lastCur=c}
+ summary();keys();songs();shMark();outList();liveOuts();seqCursor();calShow();tuneShow();statTab();netShow();r2Show();sync();
  if(!filled){filled=1;fillCfg();fillNet()}}
-function r2Show(){const j=S,pw=j.power||{},v=j.verna||{},R=j.rec||{},sp=v.playing!=null&&v.playing>=0;
- $('nov').classList.toggle('on',pw.ok===0);$('spk').classList.toggle('on',sp);
- $('vst').textContent=j.verna?`${v.on?'on':'off'} · volume ${v.vol} · said ${v.count}`+(sp?' · speaking: '+String(v.key||VK[v.playing]||v.playing).replace(/_/g,' '):''):'not in this firmware';
- $('lvo').className='lamp '+(sp?'gold':v.on?'ok':'');
+function r2Show(){const j=S,pw=j.power||{},R=j.rec||{};
+ $('nov').classList.toggle('on',pw.ok===0);
  $('pwst').textContent=pw.pin==null?'not in this firmware':pw.pin<0?'no sense pin: strikes are not held back':`GPIO ${pw.pin} · ${pw.ok?'24 V present':'NO 24 V'} · ${pw.asks||0} strikes refused`;
  $('lpw').className='lamp '+(pw.pin==null||pw.pin<0?'':pw.ok?'ok':'bad');
- (j.pedals||[]).forEach((p,n)=>{const l=$('pl'+n);if(l)l.className='lamp '+(p.down?'gold':p.pin>=0?'ok':'')});
  const on=R.slot>=0&&(R.state==1||R.state==2),b=$('prec');b.classList.toggle('on',on);b.textContent=R.state==1?'ARMED':'REC';
  $('precs').textContent=R.slot>=0?R.state==1?`REC armed on pattern ${R.slot+1}: play a note to start`:R.state==2?`recording into pattern ${R.slot+1}`+(R.notes!=null?` · ${R.notes} notes`:'')+' · tap REC to stop':R.state==3?'saving the take…':'':''}
 // keep /outs and /seq fresh: fetched (and retried every poll) until they arrive, and again whenever the board says
@@ -307,7 +296,7 @@ function summary(){const j=S,ok=j.boards.filter(b=>b.s==1).length,f=j.boards.fil
  if(j.cal&&j.cal.state)t+=' · '+(['','sweeping','tuning','listening','walking'][j.cal.state]||'busy');
  $('sum').textContent=t;
  $('lsum').className='lamp '+(j.updating?'warn':j.stuck||np||j.muted||f.length?'bad':!ok?'':j.on>0||(lampN>=0&&j.played!=lampN)?'gold':'ok');
- $('lmidi').className='lamp'+(lampM>=0&&j.midi!=lampM?' blue':'');lampN=j.played;lampM=j.midi}
+ lampN=j.played}
 $('panic').onclick=()=>go('/panic').then(k=>k&&msg('ALL OFF, muted'));
 $('mute').onclick=()=>go('/mute?on='+(S.muted?0:1));
 
@@ -327,11 +316,56 @@ function keys(){const u=[];for(let i=0;i<64;i++)if(use(i))u.push(i);
 function songs(){const d=$('songs');if(!songsDone&&S.songs){songsDone=1;S.songs.forEach((n,x)=>{const b=document.createElement('button');
  b.textContent=n;b.onclick=()=>go('/demo?n='+(x+1));d.append(b)})}
  [...d.children].forEach((b,x)=>b.className=S.demo==x+1?'acc':'')}
+// shows: whole songs on the BOX (show.cpp). A .mid is turned into hits here, with the drum-box-tools map.
+const SH_NOTE={48:1,49:2,50:3,51:4,45:57,47:58,46:59,52:60};
+const SH_GM={35:1,36:1,37:3,38:3,39:3,40:3,41:57,43:57,45:57,47:58,48:58,50:2,42:4,44:4,46:4,49:4,51:4,52:4,53:60,55:4,57:4,59:4,54:59,56:60,69:59,70:59,82:59,80:60,81:60};
+const SH_BELL=60,SH_MAXHITS=3,SH_ART={72:[[0,'v']],73:[[0,11],[.35,60]],74:[[0,60]],75:[[0,5],[.035,11]],76:[[0,11],[.12,8]],77:[[0,11],[.2,6],[.3,6]],
+ 78:[0,1,2,3,4,5,6,7].map(i=>[i*.07,5]),79:[[0,12],[.25,10],[.56,8],[.93,6],[1.36,5]],80:[[0,60]],81:[[0,'v']],
+ 71:[[0,5],[.13,5],[.257,5.1],[.382,5.1],[.503,5.2],[.622,5.3],[.738,5.5],[.851,5.6],[.962,5.8],[1.069,6],[1.174,6.2],[1.276,6.4],[1.375,6.6],[1.472,6.8],[1.565,7.1],[1.656,7.4],[1.744,7.7],[1.829,8],[1.912,8.3],[1.991,8.7],[2.068,9],[2.142,9.4],[2.213,9.8],[2.282,10.2],[2.347,10.6],[2.41,11],[2.52,11]]};
+function midiNotes(u){const d=new DataView(u.buffer,u.byteOffset,u.byteLength),s4=p=>String.fromCharCode(u[p],u[p+1],u[p+2],u[p+3]);
+ if(s4(0)!='MThd')throw new Error('not a MIDI file');const ntrk=d.getUint16(10),div=d.getUint16(12);let p=14;const ev=[],tempos=[[0,500000]];
+ for(let t=0;t<ntrk;t++){if(s4(p)!='MTrk')throw new Error('bad MIDI track');const ln=d.getUint32(p+4);let q=p+8;const end=q+ln;p=end;let tick=0,run=0;
+  const vl=()=>{let v=0,b;do{b=u[q++];v=(v<<7)|(b&127)}while(b&128);return v};
+  while(q<end){tick+=vl();const st=u[q];
+   if(st==0xff){const ty=u[q+1];q+=2;const l=vl();if(ty==0x51)tempos.push([tick,(u[q]<<16)|(u[q+1]<<8)|u[q+2]]);q+=l;continue}
+   if(st==0xf0||st==0xf7){q++;const l=vl();q+=l;continue}
+   if(st&128){run=st;q++}const n=((run&0xf0)==0xc0||(run&0xf0)==0xd0)?1:2,a=u[q],b=u[q+1];q+=n;
+   if((run&0xf0)==0x90&&b>0)ev.push([tick,a,b])}}
+ tempos.sort((a,b)=>a[0]-b[0]);
+ const sec=t=>{let s=0,lt=0,lus=500000;for(const[tt,us]of tempos){if(tt>=t)break;s+=(tt-lt)*lus/div/1e6;lt=tt;lus=us}return s+(t-lt)*lus/div/1e6};
+ return ev.map(([t,n,v])=>[sec(t),n,v]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[2]-b[2])}
+function midiHits(u){const r=x=>Math.round(x*1000)/1000,G=new Map(),X=[],unk=new Set();
+ for(const[t,n,v]of midiNotes(u)){
+  if(SH_ART[n]){for(const[dt,ms]of SH_ART[n]){if(ms=='v'){const k=r(t);if(!G.has(k))G.set(k,[]);G.get(k).push([SH_BELL,v])}else X.push([r(t+dt),SH_BELL,ms])}continue}
+  const o=SH_NOTE[n]!=null?SH_NOTE[n]:SH_GM[n];if(o==null){unk.add(n);continue}
+  const k=r(t);if(!G.has(k))G.set(k,[]);const g=G.get(k);if(!g.some(x=>x[0]==o)&&g.length<SH_MAXHITS)g.push([o,v])}
+ const L=[];G.forEach((g,t)=>g.forEach(([o,v])=>L.push([t,`${Math.round(t*1000)} ${o} ${v}`])));X.forEach(([t,o,ms])=>L.push([t,`${Math.round(t*1000)} ${o} 100 ${ms}`]));
+ L.sort((a,b)=>a[0]-b[0]);return{text:L.map(x=>x[1]).join('\n')+'\n',hits:L.length,unk:[...unk].sort((a,b)=>a-b)}}
+const mmss=t=>Math.floor(t/60000)+':'+String(Math.floor(t/1000)%60).padStart(2,'0');
+let SHL=[];
+function shList(a){if(!a||!a.shows)return;SHL=a.shows;const d=$('shl');d.innerHTML='';
+ if(!SHL.length){d.innerHTML='<p class="note">No shows yet.</p>';return}
+ SHL.forEach(x=>{const r=document.createElement('div');r.className='row';const b=document.createElement('button');b.dataset.sh=x.i;
+  b.textContent=x.name+' · '+mmss(x.len)+' · '+x.n+' hits';b.onclick=()=>shAsk(S.show&&S.show.on==x.i?'/song/stop':'/song/play?i='+x.i);
+  const del=document.createElement('button');del.textContent='Delete';del.onclick=()=>{if(confirm('Delete the show "'+x.name+'" from the BOX?'))shAsk('/song/delete?i='+x.i)};
+  r.append(b,del);d.append(r)});shMark()}
+function shMark(){const on=S.show?S.show.on:-1;document.querySelectorAll('#shl button[data-sh]').forEach(b=>b.className=+b.dataset.sh==on?'acc':'')}
+function shAsk(u,o){return fetch(u,Object.assign({cache:'no-store'},o||{})).then(r=>r.text().then(t=>{if(!r.ok)throw new Error(t||('error '+r.status));shList(JSON.parse(t));poll()})).catch(e=>{$('shmsg').textContent=e.message||e})}
+$('shstop').onclick=()=>shAsk('/song/stop');
+$('shf').onchange=()=>{const f=$('shf').files[0];if(f&&!$('shn').value)$('shn').value=f.name.replace(/\.[^.]*$/,'').slice(0,31)};
+$('shup').onclick=async()=>{const f=$('shf').files[0],nm=$('shn').value.trim(),m=$('shmsg');if(!f||!nm){m.textContent='pick a file and give it a name';return}
+ let text,info='';try{const u=new Uint8Array(await f.arrayBuffer());
+  if(/\.midi?$/i.test(f.name)){const h=midiHits(u);text=h.text;info=h.hits+' hits'+(h.unk.length?', notes with no drum skipped: '+h.unk.join(' '):'')}
+  else text=new TextDecoder().decode(u)}catch(e){m.textContent=e.message||e;return}
+ m.textContent='uploading '+nm+'…';
+ await shAsk('/song?name='+encodeURIComponent(nm),{method:'POST',headers:{'Content-Type':'text/plain'},body:text});
+ if(!/^(uploading)/.test(m.textContent))return;m.textContent='saved '+nm+(info?' ('+info+')':'')};
+J('/songs').then(shList).catch(()=>{});
 $('dstop').onclick=()=>go('/demo?n=0');$('walk').onclick=()=>go('/walk');$('tap').onclick=()=>go('/tap');
 
 // outputs: status panel and setup
-function setOuts(j){if(!j||!j.outs)return;O=j.outs;if(j.rev!=null)oRev=j.rev;oSig='';keySig='';outList();liveOuts();keys();outSelects();pedOuts();if(P)grid()}
-const vis=i=>all||(O[i]&&O[i].k>0)||bs(i)>0;
+function setOuts(j){if(!j||!j.outs)return;O=j.outs;if(j.rev!=null)oRev=j.rev;oSig='';keySig='';outList();liveOuts();keys();outSelects();if(P)grid()}
+const vis=i=>all||(O[i]&&O[i].k>0);   // only outputs that are on; "show all 64" for the rest
 function outList(){if(!O.length)return;const v=[];for(let i=0;i<64;i++)if(vis(i))v.push(i);
  const sig=v.join()+'|'+open;if(sig==oSig)return;oSig=sig;const d=$('olist');d.innerHTML='';
  if(!v.length)d.innerHTML='<p class="note">No driver board answers and no output is on. Tick "show all 64" to set them up anyway.</p>';
@@ -420,9 +454,9 @@ TS.forEach(([l],x)=>$('pts').append(new Option(l,x)));
 $('pts').onchange=()=>{mark();sg(`/seqmeta?s=${slot}&ts=${$('pts').value}`)};   // the board sets steps to fit
 $('slot').onchange=()=>{const s=+$('slot').value,old=slot;
  if(P&&P.dirty&&confirm(`Save pattern ${old+1} first? If not, it stays marked unsaved and is lost at the next restart.`))J('/seqsave?s='+old).catch(bad);
- slot=s;P=null;pBusy=1;sg('/seq?s='+s).finally(()=>pBusy=0);lastCur=s;fetch('/set?cur='+s).catch(()=>0)};   // the screen and pedals follow
+ slot=s;P=null;pBusy=1;sg('/seq?s='+s).finally(()=>pBusy=0);lastCur=s;fetch('/set?cur='+s).catch(()=>0)};   // the screen follows
 const playStop=()=>go((S.seq||{}).slot==slot?'/seqstop':'/seqplay?s='+slot);
-$('pplay').onclick=()=>go('/seqplay?s='+slot);$('pstop').onclick=()=>go('/seqstop');
+$('pplay').onclick=()=>go('/seqplay?s='+slot);$('pintro').onclick=()=>go('/seqbuild?go=1&s='+slot);$('pstop').onclick=()=>go('/seqstop');
 $('prec').onclick=()=>{const R=S.rec||{};ask(R.slot>=0&&R.state>0&&R.state<3?'/rec?stop=1':'/rec?s='+slot)};
 // Space plays and stops on the Program tab (not while typing in a field)
 const spc=e=>(e.key==' '||e.code=='Space')&&$('t-prog').classList.contains('sel')&&!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName);
@@ -468,10 +502,10 @@ function calShow(){const c=S.cal;if(!c)return;
   b.onclick=()=>{$(tapMin?'cmi':'cfu').value=f1(us/1000);msg((tapMin?'softest':'hardest')+' set to '+f1(us/1000)+' ms: tap Save to keep it')};d.append(b)});
  suggest(st)}
 function suggest(st){const s=$('sug');s.innerHTML='';if(!st.length)return;const pk=st.map(x=>x[1]),mx=Math.max(...pk),mn=Math.min(...pk);
- if(mx<=0){s.textContent='No piezo readings: listen, then tap the first step you hear as softest and the loudest clean one as hardest.';return}
- if(mx-mn<20){s.textContent='The piezo barely hears this one. Move it closer, or go by ear.';return}
+ if(mx<=0){s.textContent='No mic or piezo readings: listen, then tap the first step you hear as softest and the loudest clean one as hardest.';return}
+ if(mx-mn<20){s.textContent='The mic barely hears this one. Move the BOX closer, or go by ear.';return}
  const lo=st.find(x=>x[1]>=mn+(mx-mn)*.15),hi=st.find(x=>x[1]>=mn+(mx-mn)*.9);
- s.textContent=`From the piezo: softest about ${f1(lo[0]/1000)} ms, hardest about ${f1(hi[0]/1000)} ms. `;
+ s.textContent=`From the ${(S.cfg||{}).pzp<0?'BOX mic':'piezo'}: softest about ${f1(lo[0]/1000)} ms, hardest about ${f1(hi[0]/1000)} ms. `;
  const b=document.createElement('button');b.textContent='Use these';b.style.marginTop='6px';
  b.onclick=()=>{$('cmi').value=f1(lo[0]/1000);$('cfu').value=f1(hi[0]/1000);msg('tap Save to keep them')};s.append(b)}
 
@@ -498,23 +532,19 @@ function statTab(){const j=S;
   `<tr><td>0x${b.a.toString(16)}</td><td>${x*8+1}-${x*8+8}</td><td${b.s==2?' class="bad"':''}><i class="lamp ${['','ok','bad'][b.s]||''}"></i>${['not found','OK','FAULT'][b.s]||b.s}</td><td>${b.e}</td></tr>`).join('');
  const C=[['played',j.played],['coils on now',`${j.on} of ${j.maxOn} (${j.maOn} mA)`],['queue now / most',`${j.queue} / ${j.qpeak}`],
   ['dropped (late or full)',j.dropped],['refused, hot',j.heatRefused],['refused, board fault',j.faultRefused],['cut to the cap',j.clamped],
-  ['panics',j.panics],['watchdog',j.watchdog],['MIDI notes',j.midi],['sustain pedal',j.sustain?'down':'up'],['hard cap',ms(j.hardCap)+' ms']];
- if(j.power)C.push(['refused, no 24 V',j.power.asks||0]);if(j.verna)C.push(['Verna prompts',j.verna.count]);
- if(j.pedals)C.push(['foot pedals down',j.pedals.map((p,n)=>p.down?n+1:'').filter(x=>x).join(' ')||'none']);
+  ['panics',j.panics],['watchdog',j.watchdog],['hard cap',ms(j.hardCap)+' ms']];
+ if(j.power)C.push(['refused, no 24 V',j.power.asks||0]);
  $('cnt').innerHTML=C.map(([k,v])=>`<tr><td>${k}</td><td>${esc(v)}</td></tr>`).join('');
  $('log').textContent=(j.log||[]).join('\n')}
 $('rescan').onclick=()=>go('/rescan');
 
 // settings
 function fillCfg(){const c=S.cfg;if(!c)return;$('scap').value=ms(c.cap);$('ssup').value=c.supma;$('sport').value=c.port;$('ssolo').value=c.solo;
- $('smch').value=c.mch;$('sgam').value=c.gam;$('sfold').checked=!!c.fold;$('slat').value=ms(c.lat);$('strig').checked=!!c.trig;
- $('pmidi').value=c.midip;$('pbtn').value=c.btnp;$('psol').value=c.solp;$('pinv').checked=!!c.sinv;$('ppz').value=c.pzp;
+ $('sgam').value=c.gam;$('sfold').checked=!!c.fold;$('slat').value=ms(c.lat);$('strig').checked=!!c.trig;
+ $('pbtn').value=c.btnp;$('psol').value=c.solp;$('pinv').checked=!!c.sinv;$('ppz').value=c.pzp;
  $('ssms').value=c.sms;$('smsv').textContent=c.sms+' ms';
- const v=S.verna;if(v){$('von').checked=!!v.on;$('vvol').value=v.vol;$('vvv').textContent=v.vol}
  if(S.power&&S.power.pin!=null)$('ppwr').value=S.power.pin;
- const cc=c.cc64!=null?c.cc64:S.cc64;if(cc!=null)$('scc64').value=cc;
- (S.pedals||[]).forEach((p,n)=>{const e=$('pd'+n);if(!e)return;const q=s=>e.querySelector(s);
-  q('.pp').value=q('.pp').dataset.v=p.pin;q('.pa').value=p.act;q('.pi').value=q('.pi').dataset.v=p.inv||0;q('.po').dataset.v=p.out;q('.po').value=p.out;q('.po').disabled=p.act!=6})}
+}
 function fillNet(){const n=S.net||{},m=S.mqtt||{};$('ssid').value=n.ssid||HOME;$('mhost').value=m.host||'';$('mport').value=m.port||1883;$('muser').value=m.user||''}
 function netShow(){const n=S.net||{},m=S.mqtt||{};
  $('nets').textContent=n.up?`on ${n.ssid} · ${n.ip} · hall-chimes.local`:n.ssid?`joining ${n.ssid}…${n.why?' ('+(WHY[n.why]||'reason '+n.why)+')':''}`:'not set: own WiFi only';
@@ -528,38 +558,17 @@ const saved=k=>{if(k){fillCfg();msg('saved')}};
 $('sv1').onclick=()=>{const c=S.cfg||{},p=$('sport').value,q=nz({cap:$('scap').value,supma:$('ssup').value,solo:$('ssolo').value});
  if(p!=c.port){if(!confirm('Switch every driver to port '+'AB'[p]+'? Everything goes off first.'))return;q.port=p}
  go('/set?'+qs(q)).then(saved)};
-$('sv2').onclick=()=>{const c=S.cfg||{},t=$('strig').checked?1:0,q=nz({mch:$('smch').value,gam:$('sgam').value,fold:$('sfold').checked?1:0,lat:$('slat').value});
+$('sv2').onclick=()=>{const c=S.cfg||{},t=$('strig').checked?1:0,q=nz({gam:$('sgam').value,fold:$('sfold').checked?1:0,lat:$('slat').value});
  if(t!=(c.trig?1:0))q.trig=t;go('/set?'+qs(q)).then(saved)};
 $('ssms').oninput=()=>$('smsv').textContent=$('ssms').value+' ms';
 $('ssms').onchange=()=>go('/set?sms='+$('ssms').value).then(saved);
-function setPins(o){const c=S.cfg||{},q=Object.assign({midi:c.midip,btn:c.btnp,sol:c.solp,inv:c.sinv,pz:c.pzp},S.power&&S.power.pin!=null?{pwr:S.power.pin}:{},o);
+function setPins(o){const c=S.cfg||{},q=Object.assign({btn:c.btnp,sol:c.solp,inv:c.sinv,pz:c.pzp},S.power&&S.power.pin!=null?{pwr:S.power.pin}:{},o);
  if(!confirm('Save the pins and restart the board? Everything goes off and mutes first.'))return;
  fetch('/pins?'+qs(q)).then(r=>r.ok?(msg('saved, restarting…'),setTimeout(()=>location.reload(),7000)):r.text().then(t=>msg('not saved: '+t))).catch(()=>msg('no reply'))}
-$('sv3').onclick=()=>setPins({midi:$('pmidi').value,btn:$('pbtn').value,sol:$('psol').value,inv:$('pinv').checked?1:0,pz:$('ppz').value});
-// MIDI sustain pedal, Verna, power sense, foot pedals
-PACT.forEach((t,x)=>$('scc64').append(new Option(t,x)));$('scc64').onchange=()=>go('/set?cc64='+$('scc64').value).then(saved);
-VK.forEach(k=>{const b=document.createElement('button');b.textContent=k.replace(/_/g,' ');b.onclick=()=>ask('/say?l='+k);$('vt').append(b)});
-const voice=()=>ask('/voice?'+qs({on:$('von').checked?1:0,vol:$('vvol').value}));
-$('von').onchange=voice;$('vvol').oninput=()=>$('vvv').textContent=$('vvol').value;$('vvol').onchange=voice;
+$('sv3').onclick=()=>setPins({btn:$('pbtn').value,sol:$('psol').value,inv:$('pinv').checked?1:0,pz:$('ppz').value});
+// power sense
 [-1,...HDR].forEach(p=>$('ppwr').append(new Option(p<0?'off':'GPIO '+p,p)));
 $('sv4').onclick=()=>setPins({pwr:$('ppwr').value});
-// pedal n = 0..3; out is 1-based. act and out are live; pin and polarity are boot-only (saved, then the board restarts)
-function pedOuts(){for(let n=0;n<4;n++){const s=$('pd'+n).querySelector('.po'),v=s.dataset.v;s.innerHTML='';
- for(let i=0;i<64;i++)if(O[i]&&O[i].k>0||v==i+1)s.append(new Option(`${i+1} ${lab(i)}`,i+1));if(!s.options.length)s.append(new Option('no output is on',1));if(v!=null)s.value=v}}
-for(let n=0;n<4;n++){const e=document.createElement('div'),q=s=>e.querySelector(s);e.className='pd';e.id='pd'+n;
- e.innerHTML=`<div class="pdh"><i class="lamp" id="pl${n}"></i><b>Pedal ${n+1}</b><button>Test</button></div><div class="pg">
-<label>pin<select class="pp"></select></label><label>polarity<select class="pi"></select></label>
-<label>action<select class="pa"></select></label><label>strikes<select class="po"></select></label></div>`;
- [-1,...HDR].forEach(p=>q('.pp').append(new Option(p<0?'off':'GPIO '+p,p)));PPOL.forEach((t,x)=>q('.pi').append(new Option(t,x)));
- PACT.forEach((t,x)=>q('.pa').append(new Option(t,x)));
- const live=()=>{q('.po').disabled=q('.pa').value!=6;q('.po').dataset.v=q('.po').value;ask('/pedal?'+qs({n,act:q('.pa').value,out:q('.po').value}))};
- q('.pa').onchange=q('.po').onchange=live;
- const boot=(c,k,t)=>{const p=q(c),back=()=>p.value=p.dataset.v;
-  if(!confirm(`Set pedal ${n+1} ${t(p)} and restart the board? Everything goes off and mutes first.`))return back();
-  fetch('/pedal?'+qs({n,[k]:p.value})).then(r=>r.ok?(msg('saved, restarting…'),setTimeout(()=>location.reload(),7000)):r.text().then(t=>{msg('not saved: '+t);back()})).catch(()=>{msg('no reply');back()})};
- q('.pp').onchange=()=>boot('.pp','pin',p=>p.value<0?'to no pin':'to GPIO '+p.value);
- q('.pi').onchange=()=>boot('.pi','inv',p=>'polarity to '+PPOL[p.value]);
- q('.pdh button').onclick=()=>ask(`/pedal?n=${n}&press=1`);$('peds').append(e)}
 $('clark').textContent=HOME;$('clark').onclick=()=>{$('ssid').value=HOME;$('wpass').focus()};
 // the board scans in the background (so its PANIC keeps working): start it, then ask until the list is ready
 function scanPoll(u,n){J(u).then(a=>{if(a&&a.scanning){if(n<20)setTimeout(()=>scanPoll('/scan',n+1),700);else $('scan').textContent='Scan';return}

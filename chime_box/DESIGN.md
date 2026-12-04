@@ -263,6 +263,21 @@ Install latest / Upload file page code.
 - **PANIC:** "ALL OFF", the muted state, and a big Unmute button when muted. The sources are listed, built from the live settings (panel button pin or off; B6 only with triggers on). The tab panics on any touch sample (Safety 6).
 - **Rules:** the screen only queues messages, calls `requestPanic()`, or edits `pats[]` and saves through config.cpp. Redraw only what changed, and keep the loop at about 25 Hz.
 
+## Music stream (stream.cpp, added 2026-11-08)
+
+The PC can play music on the BOX's own speaker, with solenoid strikes locked to it.
+
+- **What it is:** the PC sends 16 kHz mono audio and the strikes ahead of time over UDP port 47710 (packet format in
+  `chimes.h`). The BOX buffers 300 ms, then plays the audio. Each strike fires when its sample reaches the speaker,
+  so WiFi jitter moves neither the music nor the drums.
+- **Safety:** a strike is only a `sendMsg(M_EXACT)` to core 1, which applies the 30 ms cap, heat, supply budget and
+  mute as for any other strike. The stream is refused while muted or updating, and stops on a panic.
+- **Prompts:** while music plays, Verna's prompts are dropped.
+- **Status:** `/status` `stream` = `{state 0 idle / 1 buffering / 2 playing, id, buf ms, fired, late, short, pkts}`.
+  `late` counts strikes skipped for arriving over 40 ms late; `short` counts audio reads that ran past the received
+  data.
+- **PC side:** `Ragamuffin Hall/Chimes/bench-scripts/boxstream.py`.
+
 ## Build
 
 - **Toolchain:** arduino-cli, esp32 core 3.x. CI pins 3.2.0, and this PC has 3.3.10, so use only APIs present in both.

@@ -9,7 +9,7 @@ This round adds to `DESIGN.md`, and every safety rule there still holds. The own
   - `audioInitCodec()` must be called from `uiTask` right after `lcd.init()`, because the codec shares LovyanGFX's I2C port with touch.
   - `audioTask` runs on core 0.
   - `vernaSay(line)` works from any core and never blocks. It rate-limits: the same line plays at most every 20 s (12 s for no-power), and any line at most every 3 s.
-- **`verna_lines.cpp`** is generated: `VERNA[V_COUNT]`, 32 clips in 8-bit mu-law.
+- **`verna_lines.cpp`** is generated: `VERNA[V_COUNT]`, 32 clips in 12-bit PCM at 16 kHz (eleven_v4 renders from `tools/render_hq.py`, shaped for the small speaker by `tools/mkverna.py --hq`).
 - **`presets.cpp`** is generated: `PRESETS[]` and `NUM_PRESETS`, 29 world rhythms from the Tribe of Abraham drum sequencer (MIT). The credit goes on the page.
 
 ## 1. chimes.h additions (the contract)
@@ -21,7 +21,7 @@ enum VernaLine : uint8_t { V_READY, V_NO_POWER, V_POWER_BACK, V_MUTED, V_UNMUTED
   V_TUNE_NO_SIGNAL, V_CAL_MIN, V_CAL_FULL, V_CAL_DONE, V_PATTERN_SAVED, V_BOARD_BACK_1, V_BOARD_BACK_2,
   V_BOARD_BACK_3, V_BOARD_BACK_4, V_BOARD_BACK_5, V_BOARD_BACK_6, V_BOARD_BACK_7, V_BOARD_BACK_8, V_WEAR_CHECK,
   V_REC_START, V_REC_SAVED, V_REC_STOP, V_COUNT };
-struct VernaClip { const char* key; const char* text; const uint8_t* pcm; uint32_t n; };  // pcm = mu-law
+struct VernaClip { const char* key; const char* text; const uint8_t* pcm; uint32_t n; };  // 12-bit PCM, 2 per 3 bytes; n = samples (eleven_v4, 2026-11-08)
 extern const VernaClip VERNA[V_COUNT];
 void vernaSay(uint8_t line);          // any core, never blocks, rate-limited
 void audioInitCodec();                // uiTask only, after lcd.init()
