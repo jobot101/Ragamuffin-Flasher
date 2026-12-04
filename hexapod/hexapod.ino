@@ -12,7 +12,7 @@
 //   center        - all 32 channels to 1500 us
 //   off           - all channels off (limp)
 //   hit <ch> <vel>                          - one shaker hit (what the beat box sends)
-//   shaker <ch> <mode> <center> <width> <return ms>  - set + save a shaker (mode 0 flip, 1 shake, 2 velocity)
+//   shaker <ch> <mode> <center> <width> <return ms>  - set + save a shaker (mode 0 flip, 1 shake, 2 velocity, 3 shake down)
 //   shakers       - list the shakers' settings
 //   wifi <ssid><TAB><password>  - save the WiFi and restart (serial / USB only)
 // Servos stay limp until commanded, and go limp again 4 s after a shaker's last hit.
@@ -23,6 +23,7 @@
 //   0 flip      each hit swings to the other side: center +/- width
 //   1 shake     out to center + width on the hit, back to center after <return ms>
 //   2 velocity  like flip, but the swing is width * velocity / 127 (at least a third of it)
+//   3 shake down  like shake, but out to center - width (a stick that strikes on the low side)
 
 #include <Wire.h>
 #include <WiFiUdp.h>
@@ -158,9 +159,9 @@ void hit(int ch, int vel) {
   int w = s.width;
   if (s.mode == 2) w = max(w / 3, w * vel / 127);
   side[ch] = !side[ch];
-  int us = s.mode == 1 ? s.center + w : (side[ch] ? s.center + w : s.center - w);
+  int us = s.mode == 1 ? s.center + w : s.mode == 3 ? s.center - w : (side[ch] ? s.center + w : s.center - w);
   setPulse(ch, us);
-  backAt[ch] = s.mode == 1 ? (millis() + s.retMs) | 1 : 0;
+  backAt[ch] = (s.mode == 1 || s.mode == 3) ? (millis() + s.retMs) | 1 : 0;
   lastHit[ch] = millis() | 1;
   hits++;
 }
@@ -187,11 +188,11 @@ void readHits() {
 }
 
 void listShakers() {
-  static const char* M[] = {"flip", "shake", "velocity"};
+  static const char* M[] = {"flip", "shake", "velocity", "shake down"};
   for (int c = 0; c < 32; c++) {
     const Shaker& s = shk[c];
     if (c > 2 && s.mode == 0 && s.center == 1500 && s.width == 250 && s.retMs == 120) continue;   // defaults past 2
-    say("ch %d: %s, center %u, width %u, return %u ms\n", c, M[s.mode % 3], s.center, s.width, s.retMs);
+    say("ch %d: %s, center %u, width %u, return %u ms\n", c, M[s.mode % 4], s.center, s.width, s.retMs);
   }
   say("hits %lu, bad %lu, listening on UDP %d\n", (unsigned long)hits, (unsigned long)badPkts, HIT_PORT);
 }
@@ -225,7 +226,7 @@ void runCmd(String line) {
   if (line == "shakers") { listShakers(); return; }
   int sc, mode, center, width, ret;
   if (sscanf(line.c_str(), "shaker %d %d %d %d %d", &sc, &mode, &center, &width, &ret) == 5) {
-    if (sc < 0 || sc > 31 || mode < 0 || mode > 2) { say("shaker: ch 0-31, mode 0-2\n"); return; }
+    if (sc < 0 || sc > 31 || mode < 0 || mode > 3) { say("shaker: ch 0-31, mode 0-3\n"); return; }
     center = constrain(center, 700, 2300);
     width  = constrain(width, 20, 800);
     shk[sc] = {(uint8_t)mode, (uint16_t)center, (uint16_t)width, (uint16_t)constrain(ret, 30, 1000)};
@@ -261,7 +262,7 @@ a{color:#888}</style></head><body>
 <input id=c placeholder='15 1500  |  sweep 15' onkeydown="if(event.key=='Enter')s(this.value)">
 <h3>Shaker (beat box hits)</h3>
 <div class=row><input id=sc type=number value=0 title=channel><select id=sm><option value=0>flip</option>
-<option value=1>shake</option><option value=2>velocity</option></select>
+<option value=1>shake</option><option value=2>velocity</option><option value=3>shake down</option></select>
 <input id=sct type=number value=1500 title=center><input id=sw type=number value=250 title=width></div>
 <div class=row><input id=sr type=number value=120 title="return ms"><button onclick=save()>save</button>
 <button onclick="s('hit '+sc.value+' 100')">test hit</button><button onclick="s('shakers')">list</button></div>
