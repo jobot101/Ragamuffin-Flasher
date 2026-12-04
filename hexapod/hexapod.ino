@@ -14,6 +14,7 @@
 //   hit <ch> <vel>                          - one shaker hit (what the beat box sends)
 //   shaker <ch> <mode> <center> <width> <return ms>  - set + save a shaker (mode 0 flip, 1 shake, 2 velocity)
 //   shakers       - list the shakers' settings
+//   wifi <ssid><TAB><password>  - save the WiFi and restart (serial / USB only)
 // Servos stay limp until commanded, and go limp again 4 s after a shaker's last hit.
 //
 // Beat box link: the hall chimes BOX (chime_box/servo.cpp) sends one UDP datagram per shaker hit,
@@ -208,6 +209,18 @@ void runCmd(String line) {
   if (line == "scan") { scan(); return; }
   if (line == "init") { initAll(); return; }
   if (line == "off")  { allOff(); say("all off\n"); return; }
+  // "wifi <ssid><TAB><password>": save the network (NVS "raga", like the /wifi page) and restart. Serial/USB only:
+  // a password never goes in the repo or on a web page.
+  if (line.startsWith("wifi ")) {
+    int tab = line.indexOf('\t');
+    if (tab < 6) { say("wifi <ssid><TAB><password>\n"); return; }
+    Preferences pr; pr.begin("raga", false);
+    pr.putString("ssid", line.substring(5, tab));
+    pr.putString("pass", line.substring(tab + 1));
+    pr.end();
+    say("wifi saved: %s, restarting\n", line.substring(5, tab).c_str());
+    allOff(); delay(500); ESP.restart();
+  }
   // shaker settings work without servo power (saved; used once the board is up)
   if (line == "shakers") { listShakers(); return; }
   int sc, mode, center, width, ret;

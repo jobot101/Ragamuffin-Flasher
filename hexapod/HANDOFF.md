@@ -24,4 +24,4 @@ Servo tester for the Freenove Big Hexapod servo board. Started 2026-11-29 on the
   - `1` **shake**: out to center + width, back to center after the return time.
   - `2` **velocity**: flip with the swing scaled by velocity (at least a third of the width).
 - Defaults: flip, center 1500, width 250, return 120 ms. A shaker goes limp 4 s after its last hit. `shakers` lists the settings and the hit count; `hit <ch> <vel>` tests one.
-- It must be on the same WiFi as the BOX (the hall WiFi): set it at `/wifi`. It is never wired onto the BOX's driver bus.
+- It must be on the same WiFi as the BOX (the hall WiFi): set it at `/wifi`, or over serial/USB with `wifi <ssid><TAB><password>` (saved, then it restarts). It is never wired onto the BOX's driver bus.
