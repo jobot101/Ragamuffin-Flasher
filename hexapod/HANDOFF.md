@@ -10,7 +10,7 @@ Servo tester for the Freenove Big Hexapod servo board. Started 2026-11-29 on the
 
 ## Firmware (`hexapod.ino`)
 - Host `hexapod`. Servos stay limp until commanded, and go limp before any WiFi update.
-- Commands (web page or serial 115200 on the CH343 port): `scan`, `init`, `<ch> <us>` (500-2500, 0 = off), `sweep <ch>`, `center`, `off`.
+- Commands (web page, serial 115200 on the CH343 port, or the S3's native USB port since 2026-12-04): `scan`, `init`, `<ch> <us>` (500-2500, 0 = off), `sweep <ch>`, `center`, `off`.
 - WiFi: saved creds if any, otherwise hotspot **Raga-hexapod** / ragamuffin, page at 192.168.4.1 (`/wifi` for the shop WiFi, `/update` for a .bin). The flasher's full erase wipes saved WiFi.
 
 ## PC controller (`controller/servo_controller.py`)

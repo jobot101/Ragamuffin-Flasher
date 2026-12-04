@@ -52,10 +52,20 @@ uint32_t backAt[32], lastHit[32];  // shake: when to return to center; any: last
 uint32_t hits = 0, badPkts = 0;
 WiFiUDP  udp;
 
+// Commands also come in on the S3's native USB port (USB Serial/JTAG), so a computer on that port can drive the
+// servos with no WiFi. Serial stays on UART0 (the CH343 "COM" port), as before.
+#if ARDUINO_USB_MODE && !ARDUINO_USB_CDC_ON_BOOT
+#define USB_CMDS 1
+#define UsbCmd HWCDCSerial
+#endif
+
 void say(const char *fmt, ...) {
   char b[160];
   va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a);
   Serial.print(b);
+#ifdef USB_CMDS
+  if (UsbCmd) UsbCmd.print(b);          // only while a computer has the port open; never waits (tx timeout 0)
+#endif
   out += b;
 }
 
@@ -249,6 +259,10 @@ function save(){s(['shaker',sc.value,sm.value,sct.value,sw.value,sr.value].join(
 
 void setup() {
   Serial.begin(115200);
+#ifdef USB_CMDS
+  UsbCmd.setTxTimeoutMs(0);
+  UsbCmd.begin();
+#endif
   delay(1000);
   Serial.println("\nhexapod servo board test " FW_VERSION);
   Wire.begin(SDA_PIN, SCL_PIN);
@@ -273,4 +287,10 @@ void loop() {
     out = "";
     runCmd(Serial.readStringUntil('\n'));
   }
+#ifdef USB_CMDS
+  if (UsbCmd.available()) {
+    out = "";
+    runCmd(UsbCmd.readStringUntil('\n'));
+  }
+#endif
 }
