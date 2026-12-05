@@ -34,6 +34,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
 - **`stairs/`:** the hall stair lights — the window firmware cut down for the stairs (no rings, ring sync or logo modes; 11 modes). `stairs.ino` + `stairs/app/` (React page → gzipped `page.h`, same as window). Start with `stairs/HANDOFF.md`. Default name `stairs`, AP "Stairs", NVS namespace `stairs` (same keys minus `rings`/`sync`). Flasher button **Hall stairs** (blue). Updates from `.../Ragamuffin-Flasher/stairs/`.
 - **`drumseq/`:** the drum sequencer: phone page, USB + DIN MIDI, solenoids through the Adafruit MCP23017 driver at 0x20 (SDA 8 / SCL 9). Start with `drumseq/HANDOFF.md`. Flasher button **Drum** (red), published to `drum/`.
 - **`drumpad/`:** the 4-piezo drum pad on a XIAO ESP32-S3. It is the pin finder for now (results on the pad's OLED). Start with `drumpad/HANDOFF.md`. Flasher button **Drum pad** (green), published to `pad/`.
+- **`pedal/`:** the Tribe of Abraham 4-button MIDI foot pedal (open firmware) plus a Hall BOX link: it joins the hall Wi-Fi and plays/pauses the BOX's shows. Start with `pedal/HANDOFF.md`. Published to `pedal/` (no flasher button yet).
 - **`hexapod/`:** the hexapod servo tester (Freenove board, 2x PCA9685) on an ESP32-S3 N16R8, plus a PC slider controller in `hexapod/controller/`. Start with `hexapod/HANDOFF.md`. Flasher button **Servos** (blue), published to `servo/`.
 - **`chime_box/`:** the hall chimes' control firmware on the original **ESP32-S3-BOX** (TT21100 touch, ILI9342C, ES8311 speaker) and its dock. Modular since 2026-11-08. **Solenoids only since 2026-11-20** (owner: "chimes driven by a sequencer machine and app"): Verna's voice, MIDI in, pedals, arm, radar and CSI are gone; don't add them back. Published from the BOX's local builds on 2026-12-04:
   - **Read first:**
@@ -88,6 +89,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
 | `drumseq/**` | `drumseq.yml` | `drum/` (`keep_files`); 16 MB, PSRAM opi, `app3M_fat9M_16MB`, USB-OTG (TinyUSB MIDI) |
 | `drumpad/**` | `drumpad.yml` | `pad/` (`keep_files`); 4 MB like the solenoid, + Adafruit SSD1306/GFX |
 | `hexapod/**` | `hexapod.yml` | `servo/` (`keep_files`); 16 MB + OPI PSRAM like the drum |
+| `pedal/**` | `pedal.yml` | `pedal/` (`keep_files`); 4 MB, USB-OTG (TinyUSB MIDI), + Adafruit NeoPixel |
 | `flasher/**` | `flasher.yml` | the page root (`keep_files`) |
 
 - **Firmware builds:** arduino-cli with esp32 core 3.2.0, FQBN `esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=disabled,FlashSize=4M,PartitionScheme=default,FlashMode=dio`.
