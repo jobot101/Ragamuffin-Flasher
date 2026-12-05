@@ -312,6 +312,7 @@ void setup() {
 
   ragaOtaStartHook = allOff;               // go limp before any reflash
   ragaOtaBegin(HOSTNAME);
+  WiFi.setSleep(false);   // no WiFi power save: beat-box hits arrive in a few ms, not 20-140 ms late
   ragaWeb.on("/", []() { ragaWeb.send(200, "text/html", PAGE); });
   ragaWeb.on("/cmd", []() { out = ""; runCmd(ragaWeb.arg("c")); ragaWeb.send(200, "text/plain", out); });
 

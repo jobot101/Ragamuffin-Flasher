@@ -27,4 +27,5 @@ Servo tester for the Freenove Big Hexapod servo board. Started 2026-11-29 on the
   - `4` **rattle**: 4 quick swings center ± width (the return time is each swing), then back to center; velocity scales the width (at least half). The hall shaker (ch 1): `shaker 1 4 1500 180 60`.
   - `5` **throw**: wind back to center + width, after the return time whip to center - width, hold there 5 s (`THROW_HOLD_MS`), then back to center. Width up to 1000 (the servo's full 500-2500 us). The hall cup of balls (ch 2): `shaker 2 5 1500 1000 500`; the song puts the hit 0.5 s before the last beat so the whip lands on it.
 - Defaults: flip, center 1500, width 250, return 120 ms. A shaker goes limp 4 s after its last hit. `shakers` lists the settings and the hit count; `hit <ch> <vel>` tests one.
+- WiFi power save is off (`WiFi.setSleep(false)`): with it on, hits from the BOX arrived 20-140 ms late and unevenly.
 - It must be on the same WiFi as the BOX (the hall WiFi): set it at `/wifi`, or over serial/USB with `wifi <ssid><TAB><password>` (saved, then it restarts). It is never wired onto the BOX's driver bus.
