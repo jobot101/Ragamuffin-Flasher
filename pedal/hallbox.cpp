@@ -50,21 +50,12 @@ static void save() {
 
 bool hall_enabled() { return on && ssid.length() > 0; }
 
-// ---- status shown on the page and the LED ----
-static volatile uint32_t ledUntil = 0;
-static volatile uint8_t  ledR, ledG, ledB;
-static String lastMsg = "no taps yet";
-
-static void flash(uint8_t r, uint8_t g, uint8_t b, uint32_t ms = 1200) {
-    ledR = r; ledG = g; ledB = b;
-    ledUntil = millis() + ms;
-}
-
-bool hall_led(uint8_t& r, uint8_t& g, uint8_t& b) {
-    if (!hall_enabled()) return false;
-    if ((int32_t)(ledUntil - millis()) > 0) { r = ledR; g = ledG; b = ledB; return true; }
-    return false;
-}
+// ---- status shown on the page ----
+static char lastBuf[64] = "no taps yet";
+struct LastMsg {   // plain buffer: read by the page/serial while the worker writes it
+    LastMsg& operator=(const String& v) { strlcpy(lastBuf, v.c_str(), sizeof lastBuf); return *this; }
+    LastMsg& operator=(const char* v) { strlcpy(lastBuf, v, sizeof lastBuf); return *this; }
+} lastMsg;
 
 // ---- BOX HTTP ----
 static IPAddress boxAddr;
@@ -142,63 +133,56 @@ static int findShow(const String& name) {     // index into shows[], -1 = not on
 }
 
 static int  sel = -1;                         // index into shows[] for "next"
-static int  pausedSlot = -1;
-static long pausedPos = 0;
+static volatile uint32_t tapAt[4] = {};       // white flash on the tapped light
+static volatile uint32_t errAt[4] = {};       // red on the tapped light after a failure
+static volatile int playingNow = -1;          // BOX slot, kept fresh by the worker
+static volatile bool boxOk = false;
+static volatile int litLight = -1;            // which light shows "playing" (0..2), -1 = none
 
-static bool play(int k, long from = 0) {
-    // from= resumes partway in; BOX firmware without it starts at the top
-    String p = "/song/play?i=" + String(shows[k].i);
-    if (from > 0) p += "&from=" + String(from);
-    return boxGet(p) == 200;
+static void refreshLit() {                    // worker only: shows[] belongs to this task
+    int lit = -1;
+    for (int j = 0; j < nShows; j++) if (shows[j].i == playingNow) {
+        lit = shows[j].name.equalsIgnoreCase(showA) ? 0 : shows[j].name.equalsIgnoreCase(showB) ? 1 : 2;
+    }
+    litLight = lit;
 }
 
-static void playPause(const String& name) {
+static bool play(int k) { return boxGet("/song/play?i=" + String(shows[k].i)) == 200; }
+
+static void startStop(const String& name, uint8_t btn) {
     int k = findShow(name);
-    if (k < 0) { lastMsg = name + " is not on the BOX"; flash(255, 0, 0); return; }
+    if (k < 0) { lastMsg = name + " is not on the BOX"; errAt[btn] = millis(); return; }
     sel = k;
-    if (playing >= 0 && playing != shows[k].i) {          // another show: switch to this one
-        boxGet("/song/stop");
-        pausedSlot = -1;
-        if (play(k)) { lastMsg = "playing " + name; flash(0, 255, 0); }
-        else { lastMsg = "BOX would not play " + name; flash(255, 0, 0); }
-        return;
-    }
-    if (playing >= 0) {                                   // this show: pause it
-        pausedSlot = playing; pausedPos = posMs;
-        boxGet("/song/stop");
-        lastMsg = "paused " + name; flash(255, 160, 0);
-        return;
-    }
-    long from = (pausedSlot == shows[k].i) ? pausedPos : 0;
-    pausedSlot = -1;
-    if (play(k, from)) { lastMsg = "playing " + name; flash(0, 255, 0); }
-    else { lastMsg = "BOX would not play " + name; flash(255, 0, 0); }
+    if (playing == shows[k].i) { boxGet("/song/stop"); lastMsg = "stopped " + name; return; }
+    if (playing >= 0) boxGet("/song/stop");               // another show: switch to this one
+    if (play(k)) lastMsg = "playing " + name;
+    else { lastMsg = "BOX would not play " + name; errAt[btn] = millis(); }
 }
 
 static void doButton(uint8_t b) {
-    if (WiFi.status() != WL_CONNECTED) { lastMsg = "not on the hall Wi-Fi"; flash(255, 0, 0, 2000); return; }
-    if (!readSongs()) { lastMsg = "BOX not answering"; flash(255, 0, 0, 2000); return; }
-    if (nShows == 0) { lastMsg = "the BOX has no shows"; flash(255, 0, 0); return; }
+    tapAt[b] = millis();
+    if (WiFi.status() != WL_CONNECTED) { lastMsg = "not on the hall Wi-Fi"; errAt[b] = millis(); return; }
+    if (!readSongs()) { lastMsg = "BOX not answering"; errAt[b] = millis(); boxOk = false; return; }
+    if (nShows == 0) { lastMsg = "the BOX has no shows"; errAt[b] = millis(); return; }
     if (sel < 0 || sel >= nShows) sel = 0;
     for (int k = 0; k < nShows; k++) if (shows[k].i == playing) sel = k;
     switch (b) {
-        case 0: playPause(showA); break;
-        case 1: playPause(showB); break;
-        case 2: {
-            pausedSlot = -1;
+        case 0: startStop(showA, 0); break;
+        case 1: startStop(showB, 1); break;
+        case 2:
             sel = (sel + 1) % nShows;
-            if (playing >= 0) { boxGet("/song/stop"); play(sel); }
-            else play(sel);
-            lastMsg = "playing " + shows[sel].name; flash(0, 120, 255);
+            if (playing >= 0) boxGet("/song/stop");
+            if (play(sel)) lastMsg = "playing " + shows[sel].name;
+            else { lastMsg = "BOX would not play " + shows[sel].name; errAt[2] = millis(); }
             break;
-        }
         case 3:
-            pausedSlot = -1;
             boxGet("/song/stop");
             boxGet("/seqstop");
-            lastMsg = "stopped"; flash(255, 0, 0, 600);
+            lastMsg = "stopped";
             break;
     }
+    if (readSongs()) { playingNow = playing; boxOk = true; }
+    refreshLit();
 }
 
 static QueueHandle_t q;
@@ -207,13 +191,63 @@ static void worker(void*) {
     uint8_t b;
     uint32_t lastTry = 0;
     for (;;) {
-        if (xQueueReceive(q, &b, pdMS_TO_TICKS(1000)) == pdTRUE) doButton(b);
+        if (xQueueReceive(q, &b, pdMS_TO_TICKS(2000)) == pdTRUE) doButton(b);
+        else if (hall_enabled() && WiFi.status() == WL_CONNECTED) {
+            boxOk = readSongs();
+            playingNow = boxOk ? playing : -1;
+            refreshLit();
+        }
         // keep trying the hall Wi-Fi every 20 s while it's down
         if (hall_enabled() && WiFi.status() != WL_CONNECTED && millis() - lastTry > 20000) {
             lastTry = millis();
             WiFi.disconnect();
             WiFi.begin(ssid.c_str(), wpass.c_str());
         }
+    }
+}
+
+// Four lights, one over each button.
+//   no hall Wi-Fi: all dim red  |  BOX not answering: all dim amber  |  ready: dim blue
+//   light 1 green = Run Rudolph Run playing, light 2 green = Freak Out playing,
+//   light 3 green = some other show playing, light 4 dim red (stop)
+//   a tap flashes that light white; a failed tap turns it red for 1.5 s
+bool hall_lights(uint32_t c[4]) {
+    if (!hall_enabled()) return false;
+    uint32_t now = millis();
+    bool up = WiFi.status() == WL_CONNECTED;
+    uint32_t base = !up ? 0x200000 : !boxOk ? 0x201000 : 0x000020;
+    for (int i = 0; i < 4; i++) c[i] = base;
+    if (up && boxOk) {
+        c[3] = 0x200000;
+        if (litLight >= 0) c[litLight] = 0x00ff00;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (errAt[i] && now - errAt[i] < 1500) c[i] = 0xff0000;
+        else if (tapAt[i] && now - tapAt[i] < 150) c[i] = 0xffffff;
+    }
+    return true;
+}
+
+// USB serial: "wifi<TAB>ssid<TAB>password", "status", "?"
+void hall_command(String line, Print& out) {
+    line.trim();
+    if (line.startsWith("wifi\t")) {
+        int t = line.indexOf('\t', 5);
+        if (t < 0) { out.println("usage: wifi<TAB>name<TAB>password"); return; }
+        ssid = line.substring(5, t); wpass = line.substring(t + 1);
+        ssid.trim();
+        on = true;
+        save();
+        WiFi.disconnect();
+        WiFi.begin(ssid.c_str(), wpass.c_str());
+        out.printf("saved hall Wi-Fi \"%s\", joining\n", ssid.c_str());
+    } else if (line == "status") {
+        bool up = WiFi.status() == WL_CONNECTED;
+        out.printf("{\"fw\":\"%s\",\"on\":%d,\"ssid\":\"%s\",\"wifi\":%d,\"ip\":\"%s\",\"box\":%d,\"playing\":%d,\"last\":\"%s\"}\n",
+                   FW_VERSION, on, ssid.c_str(), up, up ? WiFi.localIP().toString().c_str() : "",
+                   (int)boxOk, (int)playingNow, lastBuf);
+    } else if (line.length()) {
+        out.println("commands: wifi<TAB>name<TAB>password | status");
     }
 }
 
@@ -239,7 +273,7 @@ static void handlePage() {
                  "button{margin-top:1em;padding:.7em 1.4em;font-size:1em}.s{background:#eee;padding:.6em;border-radius:6px}</style></head><body>"
                  "<h2>Hall BOX link</h2>");
     h += "<p class=s>Hall Wi-Fi: <b>" + String(up ? "connected, " + WiFi.localIP().toString() : (ssid.length() ? "not connected" : "not set")) +
-         "</b><br>Last tap: " + esc(lastMsg) + "<br>Firmware " FW_VERSION "</p>";
+         "</b><br>Last tap: " + esc(String(lastBuf)) + "<br>Firmware " FW_VERSION "</p>";
     h += "<form method=post action='/hall/save'>";
     h += String("<label><input type=checkbox name=on value=1") + (on ? " checked" : "") + "> Pedal drives the BOX</label>";
     h += "<label>Hall Wi-Fi name</label><input type=text name=ssid value=\"" + esc(ssid) + "\">";
