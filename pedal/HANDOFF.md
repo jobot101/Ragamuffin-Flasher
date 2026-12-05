@@ -4,7 +4,7 @@
 - Firmware: the open-source pedal firmware (MIT), github.com/tribeofabraham/midi-foot-pedal @ a70e8ad (`src/main.cpp` -> `pedal.ino`, the rest as is).
   Ragamuffin additions are `hallbox.cpp/.h` and the lines marked "Ragamuffin" in `pedal.ino` and `config.cpp`.
 - **Hall BOX link:** the pedal joins the hall Wi-Fi and drives the chimes BOX's stored shows over HTTP, with no computer.
-  Button 1 = start/stop "Run Rudolph Run", 2 = start/stop "Freak Out", 3 = "yes" (two dings), 4 = "no" (one ding); a ding = cowbell out 5 + bell out 63; cues are `YES`/`NO` in hallbox.cpp (owner: no pause needed).
+  Button 1 = start/stop "Run Rudolph Run", 2 = start/stop "Freak Out", 3 = "yes" (two dings), 4 = "no" (one ding); a ding = cowbell out 5 + hi-hat 61 + open hat 62 (the brightest metal; the bell made it too low); cues are `YES`/`NO` in hallbox.cpp (owner: no pause needed).
 - Four lights, one per button. The wiring isn't known yet: the stock build showed nothing on GPIO 13 x4 (2026-12-05).
   "Find the lights" (page button or serial `findlights`) tries each free pin as WS2812 data then as a plain LED, 1.2 s each;
   the user taps a button when lights come on (for plain LEDs, the button under the lit one). Saved in NVS `hall` `lpin lcnt pp0..pp3`.
