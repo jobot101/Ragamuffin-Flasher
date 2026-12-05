@@ -21,6 +21,9 @@ static String boxHost = "hall-chimes.local";   // name, or an IP
 static String boxIp   = "192.168.1.246";       // used when the name doesn't resolve
 static String showA   = "Run Rudolph Run";
 static String showB   = "Freak Out";
+static int    ledPin  = 13;                    // WS2812 data pin (found with "find the lights")
+static int    ledCount = 4;
+static int8_t plainPin[4] = {-1, -1, -1, -1};  // plain LEDs, one pin per light (-1 = WS2812 mode)
 
 static void load() {
     Preferences p;
@@ -32,6 +35,9 @@ static void load() {
     boxIp   = p.getString("ip", boxIp);
     showA   = p.getString("a", showA);
     showB   = p.getString("b", showB);
+    ledPin  = p.getInt("lpin", 13);
+    ledCount = p.getInt("lcnt", 4);
+    for (int i = 0; i < 4; i++) plainPin[i] = p.getChar(("pp" + String(i)).c_str(), -1);
     p.end();
 }
 
@@ -45,6 +51,9 @@ static void save() {
     p.putString("ip", boxIp);
     p.putString("a", showA);
     p.putString("b", showB);
+    p.putInt("lpin", ledPin);
+    p.putInt("lcnt", ledCount);
+    for (int i = 0; i < 4; i++) p.putChar(("pp" + String(i)).c_str(), plainPin[i]);
     p.end();
 }
 
@@ -207,18 +216,18 @@ static void worker(void*) {
 }
 
 // Four lights, one over each button.
-//   no hall Wi-Fi: all dim red  |  BOX not answering: all dim amber  |  ready: dim blue
+//   no hall Wi-Fi: all red  |  BOX not answering: all amber  |  ready: 1-3 blue, 4 red
 //   light 1 green = Run Rudolph Run playing, light 2 green = Freak Out playing,
-//   light 3 green = some other show playing, light 4 dim red (stop)
+//   light 3 green = some other show playing
 //   a tap flashes that light white; a failed tap turns it red for 1.5 s
 bool hall_lights(uint32_t c[4]) {
     if (!hall_enabled()) return false;
     uint32_t now = millis();
     bool up = WiFi.status() == WL_CONNECTED;
-    uint32_t base = !up ? 0x200000 : !boxOk ? 0x201000 : 0x000020;
+    uint32_t base = !up ? 0xff0000 : !boxOk ? 0xff6000 : 0x0000ff;
     for (int i = 0; i < 4; i++) c[i] = base;
     if (up && boxOk) {
-        c[3] = 0x200000;
+        c[3] = 0xff0000;
         if (litLight >= 0) c[litLight] = 0x00ff00;
     }
     for (int i = 0; i < 4; i++) {
@@ -228,7 +237,24 @@ bool hall_lights(uint32_t c[4]) {
     return true;
 }
 
-// USB serial: "wifi<TAB>ssid<TAB>password", "status", "?"
+int  hall_led_pin()   { return ledPin; }
+int  hall_led_count() { return ledCount; }
+int  hall_plain_pin(int i) { return (i >= 0 && i < 4) ? plainPin[i] : -1; }
+static volatile bool scanReq = false;
+static char scanBuf[160] = "";
+bool hall_take_scan() { bool r = scanReq; scanReq = false; return r; }
+void hall_scan_result(int neoPin, const int8_t plain[4], const char* text) {
+    strlcpy(scanBuf, text, sizeof scanBuf);
+    if (neoPin >= 0) { ledPin = neoPin; for (int i = 0; i < 4; i++) plainPin[i] = -1; }
+    else {
+        bool any = false;
+        for (int i = 0; i < 4; i++) any |= plain[i] >= 0;
+        if (any) for (int i = 0; i < 4; i++) plainPin[i] = plain[i];
+    }
+    save();
+}
+
+// USB serial: "wifi<TAB>ssid<TAB>password", "status", "findlights", "lights"
 void hall_command(String line, Print& out) {
     line.trim();
     if (line.startsWith("wifi\t")) {
@@ -246,8 +272,14 @@ void hall_command(String line, Print& out) {
         out.printf("{\"fw\":\"%s\",\"on\":%d,\"ssid\":\"%s\",\"wifi\":%d,\"ip\":\"%s\",\"box\":%d,\"playing\":%d,\"last\":\"%s\"}\n",
                    FW_VERSION, on, ssid.c_str(), up, up ? WiFi.localIP().toString().c_str() : "",
                    (int)boxOk, (int)playingNow, lastBuf);
+    } else if (line == "findlights") {
+        scanReq = true;
+        out.println("finding the lights: tap any button when they come on");
+    } else if (line == "lights") {
+        out.printf("light pin %d, count %d, plain %d %d %d %d, last search: %s\n", ledPin, ledCount,
+                   plainPin[0], plainPin[1], plainPin[2], plainPin[3], scanBuf);
     } else if (line.length()) {
-        out.println("commands: wifi<TAB>name<TAB>password | status");
+        out.println("commands: wifi<TAB>name<TAB>password | status | findlights | lights");
     }
 }
 
@@ -273,7 +305,10 @@ static void handlePage() {
                  "button{margin-top:1em;padding:.7em 1.4em;font-size:1em}.s{background:#eee;padding:.6em;border-radius:6px}</style></head><body>"
                  "<h2>Hall BOX link</h2>");
     h += "<p class=s>Hall Wi-Fi: <b>" + String(up ? "connected, " + WiFi.localIP().toString() : (ssid.length() ? "not connected" : "not set")) +
-         "</b><br>Last tap: " + esc(String(lastBuf)) + "<br>Firmware " FW_VERSION "</p>";
+         "</b><br>Last tap: " + esc(String(lastBuf)) + "<br>Lights: pin " + String(ledPin) +
+         (plainPin[0] >= 0 ? " (plain LEDs)" : "") + (scanBuf[0] ? String("<br>Last light search: ") + esc(String(scanBuf)) : String("")) +
+         "<br>Firmware " FW_VERSION "</p><form method=post action='/hall/findlights'><button>Find the lights</button></form>"
+         "<p>Find the lights tries every pin for about a minute. Tap any pedal button when the lights come on.</p>";
     h += "<form method=post action='/hall/save'>";
     h += String("<label><input type=checkbox name=on value=1") + (on ? " checked" : "") + "> Pedal drives the BOX</label>";
     h += "<label>Hall Wi-Fi name</label><input type=text name=ssid value=\"" + esc(ssid) + "\">";
@@ -304,6 +339,12 @@ static void handleSave() {
     web->send(303, "text/plain", "");
 }
 
+static void handleFind() {
+    scanReq = true;
+    web->sendHeader("Location", "/hall", true);
+    web->send(303, "text/plain", "");
+}
+
 void hall_init(WebServer& w) {
     web = &w;
     load();
@@ -314,4 +355,5 @@ void hall_init(WebServer& w) {
     xTaskCreatePinnedToCore(worker, "hall", 8192, nullptr, 1, nullptr, 0);
     web->on("/hall", handlePage);
     web->on("/hall/save", HTTP_POST, handleSave);
+    web->on("/hall/findlights", HTTP_POST, handleFind);
 }

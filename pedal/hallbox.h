@@ -15,5 +15,13 @@ bool hall_enabled();              // on, and a hall Wi-Fi is set
 void hall_press(uint8_t btn);     // queue a button for the BOX (never blocks)
 // The four lights (0xRRGGBB, light 1..4); false = hall link off, normal LED behaviour
 bool hall_lights(uint32_t c[4]);
-// USB serial commands: wifi<TAB>ssid<TAB>password, status
+// Light hardware (NVS): WS2812 data pin + count, or plain LEDs one pin per light (-1 = WS2812 mode)
+int  hall_led_pin();
+int  hall_led_count();
+int  hall_plain_pin(int i);
+// "Find the lights": true once per request (page button or serial "findlights"); the main loop runs the
+// search and reports back. neoPin >= 0 = WS2812 found there; else plain[] = pin per light (-1 = none).
+bool hall_take_scan();
+void hall_scan_result(int neoPin, const int8_t plain[4], const char* text);
+// USB serial commands: wifi<TAB>ssid<TAB>password, status, findlights, lights
 void hall_command(String line, Print& out);
