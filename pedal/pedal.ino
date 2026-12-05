@@ -10,6 +10,7 @@
 #include "config.h"
 #include "looper.h"
 #include "hallbox.h"
+#include <Preferences.h>
 
 // USB composite device
 USBMIDI MIDI;
@@ -38,6 +39,50 @@ static bool     btn_toggle_on[NUM_BUTTONS] = {};
 static uint8_t  last_pressed_btn = 0;
 static bool     generic_flashing = false;
 static uint32_t generic_flash_start = 0;
+
+// ── Ragamuffin: "find the lights" ─────────────────────────
+// Tries each free pin, first as WS2812 data (all white), then as a plain LED (pin high), 1.2 s each.
+// The user taps any button while the lights are on; for plain LEDs, the button under the lit light.
+static const int8_t SCAN_PINS[] = {13, 48, 1, 2, 3, 4, 5, 6, 7, 8, 14, 15, 16, 17, 18, 21,
+                                   38, 39, 40, 41, 42, 47, 45, 46, 43, 44};
+static int waitTap(uint32_t ms) {
+    uint32_t t = millis();
+    while (millis() - t < ms) {
+        for (int i = 0; i < NUM_BUTTONS; i++) {
+            if (!digitalRead(BTN_PINS[i])) {
+                delay(30);
+                while (!digitalRead(BTN_PINS[i])) delay(5);
+                return i;
+            }
+        }
+        delay(5);
+    }
+    return -1;
+}
+static void find_lights() {
+    int neo = -1;
+    int8_t plain[4] = {-1, -1, -1, -1};
+    String txt;
+    for (int8_t pin : SCAN_PINS) {
+        strip.setPin(pin);
+        strip.updateLength(8);
+        strip.setBrightness(80);
+        strip.fill(strip.Color(255, 255, 255));
+        strip.show();
+        int b = waitTap(1200);
+        strip.clear(); strip.show();
+        if (b >= 0) { neo = pin; txt = "WS2812 lights on GPIO " + String(pin); break; }
+        pinMode(pin, OUTPUT); digitalWrite(pin, HIGH);
+        b = waitTap(1200);
+        digitalWrite(pin, LOW); pinMode(pin, INPUT);
+        if (b >= 0) txt += "light " + String(b + 1) + " = plain LED on GPIO " + String(pin) + "; ", plain[b] = pin;
+    }
+    hall_scan_result(neo, plain, txt.length() ? txt.c_str() : "no lights found");
+    strip.setPin(neo >= 0 ? neo : hall_led_pin());
+    strip.updateLength(hall_led_count());
+    for (int i = 0; i < 4; i++) if (hall_plain_pin(i) >= 0) pinMode(hall_plain_pin(i), OUTPUT);
+    for (int i = 0; i < NUM_BUTTONS; i++) { btn_state[i] = false; btn_prev_raw[i] = false; }
+}
 
 // Called from web UI test buttons or physical buttons
 void handle_button_press(uint8_t btn) {
@@ -212,6 +257,17 @@ void setup() {
         pinMode(BTN_PINS[i], INPUT_PULLUP);
     }
 
+    {   // Ragamuffin: the light pin/count found by "find the lights" (NVS "hall")
+        Preferences hp;
+        hp.begin("hall", true);
+        strip.setPin(hp.getInt("lpin", LED_PIN));
+        strip.updateLength(hp.getInt("lcnt", LED_COUNT));
+        for (int i = 0; i < 4; i++) {
+            int pp = hp.getChar(("pp" + String(i)).c_str(), -1);
+            if (pp >= 0) { pinMode(pp, OUTPUT); digitalWrite(pp, HIGH); delay(250); digitalWrite(pp, LOW); }
+        }
+        hp.end();
+    }
     strip.begin();
     strip.setBrightness(40);
     for (int i = 0; i < LED_COUNT; i++) {             // Ragamuffin: light test, lights 1..4 in order
@@ -271,10 +327,17 @@ void loop() {
         else if (line.length() < 200) line += ch;
     }
 
+    if (hall_take_scan()) find_lights();
+
     uint32_t lights[4];
     if (hall_lights(lights)) {               // Ragamuffin: the four lights show the BOX (see hallbox.cpp)
         strip.setBrightness(60);
         for (int i = 0; i < 4; i++) strip.setPixelColor(i, lights[i]);
+        for (int i = 0; i < 4; i++) {        // plain LEDs: on = playing (green) or a tap/error flash
+            int pp = hall_plain_pin(i);
+            if (pp >= 0) digitalWrite(pp, (lights[i] == 0x00ff00 || lights[i] == 0xffffff ||
+                                           (lights[i] == 0xff0000 && i < 3)) ? HIGH : LOW);
+        }
     }
     strip.show();
 
