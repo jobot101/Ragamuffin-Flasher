@@ -12,7 +12,7 @@
 //   center        - all 32 channels to 1500 us
 //   off           - all channels off (limp)
 //   hit <ch> <vel>                          - one shaker hit (what the beat box sends)
-//   shaker <ch> <mode> <center> <width> <return ms>  - set + save a shaker (mode 0 flip, 1 shake, 2 velocity, 3 shake down, 4 rattle)
+//   shaker <ch> <mode> <center> <width> <return ms>  - set + save a shaker (mode 0 flip, 1 shake, 2 velocity, 3 shake down, 4 rattle, 5 throw)
 //   shakers       - list the shakers' settings
 //   wifi <ssid><TAB><password>  - save the WiFi and restart (serial / USB only)
 // Servos stay limp until commanded, and go limp again 4 s after a shaker's last hit.
@@ -24,6 +24,8 @@
 //   1 shake     out to center + width on the hit, back to center after <return ms>
 //   2 velocity  like flip, but the swing is width * velocity / 127 (at least a third of it)
 //   3 shake down  like shake, but out to center - width (a stick that strikes on the low side)
+//   5 throw     wind back to center + width, after <return ms> whip to center - width, after <return ms> back to
+//               center (full speed; width up to 1000 = the servo's whole 500-2500 us)
 //   4 rattle    RATTLE_SWINGS quick swings center +/- width, <return ms> each, then center; width scales with velocity (min half)
 
 #include <Wire.h>
@@ -164,8 +166,8 @@ void hit(int ch, int vel) {
   if (s.mode == 2) w = max(w / 3, w * vel / 127);
   if (s.mode == 4) w = max(w / 2, w * vel / 127);
   rattleLeft[ch] = 0;
-  if (s.mode == 4) {   // first swing now, the rest from serviceShakers()
-    rattleLeft[ch] = RATTLE_SWINGS - 1;
+  if (s.mode == 4 || s.mode == 5) {   // first swing now, the rest from serviceShakers()
+    rattleLeft[ch] = s.mode == 5 ? 1 : RATTLE_SWINGS - 1;
     rattleW[ch] = w;
     side[ch] = true;
     setPulse(ch, s.center + w);
@@ -187,7 +189,7 @@ void serviceShakers() {
   for (int c = 0; c < 32; c++) {
     if (backAt[c] && (int32_t)(now - backAt[c]) >= 0) {
       const Shaker& s = shk[c];
-      if (s.mode == 4 && rattleLeft[c]) {   // next rattle swing, the other way
+      if ((s.mode == 4 || s.mode == 5) && rattleLeft[c]) {   // next rattle swing, the other way
         rattleLeft[c]--;
         side[c] = !side[c];
         setPulse(c, side[c] ? s.center + rattleW[c] : s.center - rattleW[c]);
@@ -212,11 +214,11 @@ void readHits() {
 }
 
 void listShakers() {
-  static const char* M[] = {"flip", "shake", "velocity", "shake down", "rattle"};
+  static const char* M[] = {"flip", "shake", "velocity", "shake down", "rattle", "throw"};
   for (int c = 0; c < 32; c++) {
     const Shaker& s = shk[c];
     if (c > 2 && s.mode == 0 && s.center == 1500 && s.width == 250 && s.retMs == 120) continue;   // defaults past 2
-    say("ch %d: %s, center %u, width %u, return %u ms\n", c, M[s.mode % 5], s.center, s.width, s.retMs);
+    say("ch %d: %s, center %u, width %u, return %u ms\n", c, M[s.mode % 6], s.center, s.width, s.retMs);
   }
   say("hits %lu, bad %lu, listening on UDP %d\n", (unsigned long)hits, (unsigned long)badPkts, HIT_PORT);
 }
@@ -250,9 +252,9 @@ void runCmd(String line) {
   if (line == "shakers") { listShakers(); return; }
   int sc, mode, center, width, ret;
   if (sscanf(line.c_str(), "shaker %d %d %d %d %d", &sc, &mode, &center, &width, &ret) == 5) {
-    if (sc < 0 || sc > 31 || mode < 0 || mode > 4) { say("shaker: ch 0-31, mode 0-4\n"); return; }
+    if (sc < 0 || sc > 31 || mode < 0 || mode > 5) { say("shaker: ch 0-31, mode 0-5\n"); return; }
     center = constrain(center, 700, 2300);
-    width  = constrain(width, 20, 800);
+    width  = constrain(width, 20, mode == 5 ? 1000 : 800);
     shk[sc] = {(uint8_t)mode, (uint16_t)center, (uint16_t)width, (uint16_t)constrain(ret, 30, 1000)};
     saveShakers();
     listShakers();
@@ -286,7 +288,7 @@ a{color:#888}</style></head><body>
 <input id=c placeholder='15 1500  |  sweep 15' onkeydown="if(event.key=='Enter')s(this.value)">
 <h3>Shaker (beat box hits)</h3>
 <div class=row><input id=sc type=number value=0 title=channel><select id=sm><option value=0>flip</option>
-<option value=1>shake</option><option value=2>velocity</option><option value=3>shake down</option><option value=4>rattle</option></select>
+<option value=1>shake</option><option value=2>velocity</option><option value=3>shake down</option><option value=4>rattle</option><option value=5>throw</option></select>
 <input id=sct type=number value=1500 title=center><input id=sw type=number value=250 title=width></div>
 <div class=row><input id=sr type=number value=120 title="return ms"><button onclick=save()>save</button>
 <button onclick="s('hit '+sc.value+' 100')">test hit</button><button onclick="s('shakers')">list</button></div>
