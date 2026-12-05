@@ -24,8 +24,8 @@
 //   1 shake     out to center + width on the hit, back to center after <return ms>
 //   2 velocity  like flip, but the swing is width * velocity / 127 (at least a third of it)
 //   3 shake down  like shake, but out to center - width (a stick that strikes on the low side)
-//   5 throw     wind back to center + width, after <return ms> whip to center - width, after <return ms> back to
-//               center (full speed; width up to 1000 = the servo's whole 500-2500 us)
+//   5 throw     wind back to center + width, after <return ms> whip to center - width, hold there THROW_HOLD_MS,
+//               then back to center (full speed; width up to 1000 = the servo's whole 500-2500 us)
 //   4 rattle    RATTLE_SWINGS quick swings center +/- width, <return ms> each, then center; width scales with velocity (min half)
 
 #include <Wire.h>
@@ -56,6 +56,7 @@ bool     side[32];                 // flip: which side it's on
 uint8_t  rattleLeft[32];           // rattle: swings still to do
 uint16_t rattleW[32];              // rattle: this hit's width (scaled by velocity)
 const int RATTLE_SWINGS = 4;
+const uint32_t THROW_HOLD_MS = 5000;   // throw: stay out this long after the whip, then back to center
 uint32_t backAt[32], lastHit[32];  // shake: when to return to center; any: last hit (millis, 0 = none)
 uint32_t hits = 0, badPkts = 0;
 WiFiUDP  udp;
@@ -193,10 +194,11 @@ void serviceShakers() {
         rattleLeft[c]--;
         side[c] = !side[c];
         setPulse(c, side[c] ? s.center + rattleW[c] : s.center - rattleW[c]);
-        backAt[c] = (now + s.retMs) | 1;
-      } else { backAt[c] = 0; setPulse(c, s.center); }
+        backAt[c] = (now + (s.mode == 5 ? THROW_HOLD_MS : s.retMs)) | 1;
+        lastHit[c] = now | 1;   // a throw's hold is longer than IDLE_MS: don't go limp while it's out
+      } else { backAt[c] = 0; setPulse(c, s.center); if (s.mode == 5) lastHit[c] = now | 1; }   // a throw gets home before limp
     }
-    if (lastHit[c] && now - lastHit[c] > IDLE_MS) { lastHit[c] = 0; backAt[c] = 0; setPulse(c, 0); }   // limp
+    if (lastHit[c] && !backAt[c] && now - lastHit[c] > IDLE_MS) { lastHit[c] = 0; backAt[c] = 0; setPulse(c, 0); }   // limp
   }
 }
 
