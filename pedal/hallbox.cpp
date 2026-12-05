@@ -177,9 +177,8 @@ static void startStop(const String& name, uint8_t btn) {
 // Yes / no cues: single strikes on the BOX (/play?o=&v=, outputs 1-based) and servo shakers (/servo/hit?ch=),
 // sent straight away so they work over a running show. ms = time from the tap.
 struct Cue { uint16_t ms; int8_t out; int8_t servo; uint8_t vel; };
-// A ding = the brightest metal on the kit struck together: cowbell (out 5, ~1150 Hz), hi-hat (61, ~1530 Hz),
-// open hat (62, ~1240 Hz, rings). No bell: at ~750 Hz it pulled the ding down.
-#define DING(t) {t, 5, -1, 127}, {t, 61, -1, 127}, {t, 62, -1, 120}
+// A ding = the cowbell (out 5, ~1150 Hz), the highest ringing metal on the kit. User: no bell (too low), no hi-hat.
+#define DING(t) {t, 5, -1, 127}
 // YES: two dings
 static const Cue YES[] = { DING(0), DING(260) };
 // NO: one ding
