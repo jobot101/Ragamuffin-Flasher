@@ -3,7 +3,7 @@
 // stored shows over HTTP, so it works on a plain USB charger with no computer.
 //   Button 1  start / stop show A (default "Run Rudolph Run")
 //   Button 2  start / stop show B (default "Freak Out")
-//   Button 3  next show
+//   Button 3  start / stop show C (default "Hard Swells")
 //   Button 4  stop everything
 // Wi-Fi over USB serial: wifi<TAB>ssid<TAB>password. Settings (Wi-Fi, BOX address, show names, on/off) live in NVS namespace "hall"; page at /hall.
 // MIDI over USB keeps working as before.

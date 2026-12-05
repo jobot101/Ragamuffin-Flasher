@@ -21,6 +21,7 @@ static String boxHost = "hall-chimes.local";   // name, or an IP
 static String boxIp   = "192.168.1.246";       // used when the name doesn't resolve
 static String showA   = "Run Rudolph Run";
 static String showB   = "Freak Out";
+static String showC   = "Hard Swells";
 static int    ledPin  = 13;                    // WS2812 data pin (found with "find the lights")
 static int    ledCount = 4;
 static int8_t plainPin[4] = {-1, -1, -1, -1};  // plain LEDs, one pin per light (-1 = WS2812 mode)
@@ -35,6 +36,7 @@ static void load() {
     boxIp   = p.getString("ip", boxIp);
     showA   = p.getString("a", showA);
     showB   = p.getString("b", showB);
+    showC   = p.getString("c", showC);
     ledPin  = p.getInt("lpin", 13);
     ledCount = p.getInt("lcnt", 4);
     for (int i = 0; i < 4; i++) plainPin[i] = p.getChar(("pp" + String(i)).c_str(), -1);
@@ -51,6 +53,7 @@ static void save() {
     p.putString("ip", boxIp);
     p.putString("a", showA);
     p.putString("b", showB);
+    p.putString("c", showC);
     p.putInt("lpin", ledPin);
     p.putInt("lcnt", ledCount);
     for (int i = 0; i < 4; i++) p.putChar(("pp" + String(i)).c_str(), plainPin[i]);
@@ -151,7 +154,8 @@ static volatile int litLight = -1;            // which light shows "playing" (0.
 static void refreshLit() {                    // worker only: shows[] belongs to this task
     int lit = -1;
     for (int j = 0; j < nShows; j++) if (shows[j].i == playingNow) {
-        lit = shows[j].name.equalsIgnoreCase(showA) ? 0 : shows[j].name.equalsIgnoreCase(showB) ? 1 : 2;
+        lit = shows[j].name.equalsIgnoreCase(showA) ? 0 : shows[j].name.equalsIgnoreCase(showB) ? 1 :
+              shows[j].name.equalsIgnoreCase(showC) ? 2 : -1;
     }
     litLight = lit;
 }
@@ -178,12 +182,7 @@ static void doButton(uint8_t b) {
     switch (b) {
         case 0: startStop(showA, 0); break;
         case 1: startStop(showB, 1); break;
-        case 2:
-            sel = (sel + 1) % nShows;
-            if (playing >= 0) boxGet("/song/stop");
-            if (play(sel)) lastMsg = "playing " + shows[sel].name;
-            else { lastMsg = "BOX would not play " + shows[sel].name; errAt[2] = millis(); }
-            break;
+        case 2: startStop(showC, 2); break;
         case 3:
             boxGet("/song/stop");
             boxGet("/seqstop");
@@ -218,7 +217,7 @@ static void worker(void*) {
 // Four lights, one over each button.
 //   no hall Wi-Fi: all red  |  BOX not answering: all amber  |  ready: 1-3 blue, 4 red
 //   light 1 green = Run Rudolph Run playing, light 2 green = Freak Out playing,
-//   light 3 green = some other show playing
+//   light 3 green = Hard Swells playing
 //   a tap flashes that light white; a failed tap turns it red for 1.5 s
 bool hall_lights(uint32_t c[4]) {
     if (!hall_enabled()) return false;
@@ -317,7 +316,8 @@ static void handlePage() {
     h += "<label>BOX IP if the address isn't found</label><input type=text name=ip value=\"" + esc(boxIp) + "\">";
     h += "<label>Button 1 plays</label><input type=text name=a value=\"" + esc(showA) + "\">";
     h += "<label>Button 2 plays</label><input type=text name=b value=\"" + esc(showB) + "\">";
-    h += F("<p>Button 3 = next show, button 4 = stop everything.</p><button>Save</button></form>"
+    h += "<label>Button 3 plays</label><input type=text name=c value=\"" + esc(showC) + "\">";
+    h += F("<p>Tap a button to start its show, tap again to stop. Button 4 = stop everything.</p><button>Save</button></form>"
            "<p><a href='/'>Pedal settings</a></p></body></html>");
     web->send(200, "text/html", h);
 }
@@ -330,7 +330,8 @@ static void handleSave() {
     if (web->hasArg("ip")) boxIp = web->arg("ip");
     if (web->hasArg("a")) showA = web->arg("a");
     if (web->hasArg("b")) showB = web->arg("b");
-    ssid.trim(); boxHost.trim(); boxIp.trim(); showA.trim(); showB.trim();
+    if (web->hasArg("c")) showC = web->arg("c");
+    ssid.trim(); boxHost.trim(); boxIp.trim(); showA.trim(); showB.trim(); showC.trim();
     save();
     boxAddr = IPAddress();
     WiFi.disconnect();
