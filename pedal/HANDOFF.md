@@ -16,4 +16,7 @@
   Settings are in NVS namespace `hall` (`on ssid wpass host ip a b`); the password is never in the repo.
 - The BOX is `hall-chimes.local` (mDNS) with `192.168.1.246` as the fallback. Show names are matched to `/songs` ignoring case.
 - Wi-Fi now starts on a plain charger too (3 s after boot if no USB host); the original firmware only started it with a computer attached.
-- Download mode: hold buttons 1 + 4 while plugging in (LED flashes yellow). Flashing only the app at 0x10000 keeps the pedal's settings.
+- **Update over Wi-Fi** (since 2026-12-05, like the other hall boards): the pedal's page `http://<pedal ip>/hall` (or `tribepedal.local/hall`)
+  -> Install latest (the phone fetches `pedal.bin` from Pages and posts it to `/update`), or upload a file, or from a computer:
+  `curl -F "f=@pedal.bin" http://tribepedal.local/update`. Lights go purple while it installs; settings are kept.
+- Download mode (USB, only needed if Wi-Fi updates fail): hold buttons 1 + 4 while plugging in (LED flashes yellow). Flashing only the app at 0x10000 keeps the pedal's settings.
