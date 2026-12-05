@@ -5,6 +5,7 @@
 #include "USB.h"
 #include "USBMIDI.h"
 #include "USBHIDKeyboard.h"
+#include "USBCDC.h"
 #include <Adafruit_NeoPixel.h>
 #include "config.h"
 #include "looper.h"
@@ -13,10 +14,11 @@
 // USB composite device
 USBMIDI MIDI;
 USBHIDKeyboard Keyboard;
+USBCDC USBSerial;                  // Ragamuffin: USB serial for wifi<TAB>ssid<TAB>pass and status
 
 // NeoPixel on GPIO13
 #define LED_PIN   13
-#define LED_COUNT 1
+#define LED_COUNT 4                 // Ragamuffin: four lights, one per button (chained on GPIO 13)
 Adafruit_NeoPixel strip(LED_COUNT, LED_PIN, NEO_GRB + NEO_KHZ800);
 
 // Footswitch pins — active low with internal pull-ups
@@ -200,6 +202,7 @@ void setup() {
     USB.PID(0x8030);
     Keyboard.begin();
     MIDI.begin();
+    USBSerial.begin();
     USB.begin();
 
     looper_init();
@@ -210,6 +213,11 @@ void setup() {
     }
 
     strip.begin();
+    strip.setBrightness(40);
+    for (int i = 0; i < LED_COUNT; i++) {             // Ragamuffin: light test, lights 1..4 in order
+        strip.clear(); strip.setPixelColor(i, strip.Color(255, 255, 255)); strip.show(); delay(250);
+    }
+    strip.clear();
     strip.setBrightness(30);
     strip.setPixelColor(0, strip.Color(0, 0, 180));  // blue = clear
     strip.show();
@@ -255,10 +263,18 @@ void loop() {
             strip.setPixelColor(0, strip.Color(lb.color_on_r, lb.color_on_g, lb.color_on_b));
         }
     }
-    uint8_t hr, hg, hb;
-    if (hall_led(hr, hg, hb)) {              // Ragamuffin: BOX link result (green play, amber pause, red stop/error)
+    // Ragamuffin: USB serial commands
+    static String line;
+    while (USBSerial.available()) {
+        char ch = USBSerial.read();
+        if (ch == '\n' || ch == '\r') { if (line.length()) hall_command(line, USBSerial); line = ""; }
+        else if (line.length() < 200) line += ch;
+    }
+
+    uint32_t lights[4];
+    if (hall_lights(lights)) {               // Ragamuffin: the four lights show the BOX (see hallbox.cpp)
         strip.setBrightness(60);
-        strip.setPixelColor(0, strip.Color(hr, hg, hb));
+        for (int i = 0; i < 4; i++) strip.setPixelColor(i, lights[i]);
     }
     strip.show();
 
