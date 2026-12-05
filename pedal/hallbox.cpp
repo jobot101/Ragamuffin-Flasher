@@ -157,7 +157,7 @@ static void refreshLit() {                    // worker only: shows[] belongs to
     int lit = -1;
     for (int j = 0; j < nShows; j++) if (shows[j].i == playingNow) {
         lit = shows[j].name.equalsIgnoreCase(showA) ? 0 : shows[j].name.equalsIgnoreCase(showB) ? 1 :
-              shows[j].name.equalsIgnoreCase(showC) ? 2 : -1;
+              -1;
     }
     litLight = lit;
 }
@@ -174,9 +174,36 @@ static void startStop(const String& name, uint8_t btn) {
     else { lastMsg = "BOX would not play " + name; errAt[btn] = millis(); }
 }
 
+// Yes / no cues: single strikes on the BOX (/play?o=&v=, outputs 1-based) and servo shakers (/servo/hit?ch=),
+// sent straight away so they work over a running show. ms = time from the tap.
+struct Cue { uint16_t ms; int8_t out; int8_t servo; uint8_t vel; };
+// YES: high ticks (hi-hat 61, rim 59, wood block 64) rising, maracas (servo 1) + fast shaker (servo 3) rattling under
+static const Cue YES[] = {
+    {0, 61, -1, 110}, {0, -1, 1, 110}, {0, -1, 3, 100},
+    {90, 59, -1, 110}, {180, 61, -1, 115}, {180, -1, 3, 110},
+    {270, 64, -1, 120}, {360, 61, -1, 120}, {360, -1, 1, 120}, {360, -1, 3, 120},
+    {450, 59, -1, 125}, {540, 64, -1, 127}, {540, 61, -1, 127}, {540, -1, 3, 127},
+};
+// NO: low kick (25) + deep tom (26), then again softer
+static const Cue NO[] = {
+    {0, 25, -1, 127}, {10, 26, -1, 127},
+    {380, 25, -1, 105}, {390, 26, -1, 100},
+};
+static void playCue(const Cue* c, size_t n) {
+    uint32_t t0 = millis();
+    for (size_t k = 0; k < n; k++) {
+        int32_t wait = (int32_t)(t0 + c[k].ms - millis());
+        if (wait > 0) vTaskDelay(pdMS_TO_TICKS(wait));
+        if (c[k].out > 0) boxGet("/play?o=" + String(c[k].out) + "&v=" + String(c[k].vel));
+        else boxGet("/servo/hit?ch=" + String(c[k].servo) + "&v=" + String(c[k].vel));
+    }
+}
+
 static void doButton(uint8_t b) {
     tapAt[b] = millis();
     if (WiFi.status() != WL_CONNECTED) { lastMsg = "not on the hall Wi-Fi"; errAt[b] = millis(); return; }
+    if (b == 2) { playCue(YES, sizeof YES / sizeof YES[0]); lastMsg = "yes"; return; }
+    if (b == 3) { playCue(NO, sizeof NO / sizeof NO[0]); lastMsg = "no"; return; }
     if (!readSongs()) { lastMsg = "BOX not answering"; errAt[b] = millis(); boxOk = false; return; }
     if (nShows == 0) { lastMsg = "the BOX has no shows"; errAt[b] = millis(); return; }
     if (sel < 0 || sel >= nShows) sel = 0;
@@ -184,12 +211,6 @@ static void doButton(uint8_t b) {
     switch (b) {
         case 0: startStop(showA, 0); break;
         case 1: startStop(showB, 1); break;
-        case 2: startStop(showC, 2); break;
-        case 3:
-            boxGet("/song/stop");
-            boxGet("/seqstop");
-            lastMsg = "stopped";
-            break;
     }
     if (readSongs()) { playingNow = playing; boxOk = true; }
     refreshLit();
@@ -217,9 +238,8 @@ static void worker(void*) {
 }
 
 // Four lights, one over each button.
-//   no hall Wi-Fi: all red  |  BOX not answering: all amber  |  ready: 1-3 blue, 4 red
-//   light 1 green = Run Rudolph Run playing, light 2 green = Freak Out playing,
-//   light 3 green = Hard Swells playing
+//   no hall Wi-Fi: all red  |  BOX not answering: all amber  |  ready: 1-2 blue, 3 green (yes), 4 red (no)
+//   light 1/2 green = Run Rudolph Run / Freak Out playing
 //   a tap flashes that light white; a failed tap turns it red for 1.5 s
 bool hall_lights(uint32_t c[4]) {
     if (updating) { for (int i = 0; i < 4; i++) c[i] = 0x8000ff; return true; }   // purple = installing
@@ -229,7 +249,8 @@ bool hall_lights(uint32_t c[4]) {
     uint32_t base = !up ? 0xff0000 : !boxOk ? 0xff6000 : 0x0000ff;
     for (int i = 0; i < 4; i++) c[i] = base;
     if (up && boxOk) {
-        c[3] = 0xff0000;
+        c[2] = 0x00ff00;                      // yes
+        c[3] = 0xff0000;                      // no
         if (litLight >= 0) c[litLight] = 0x00ff00;
     }
     for (int i = 0; i < 4; i++) {
@@ -332,8 +353,7 @@ static void handlePage() {
     h += "<label>BOX IP if the address isn't found</label><input type=text name=ip value=\"" + esc(boxIp) + "\">";
     h += "<label>Button 1 plays</label><input type=text name=a value=\"" + esc(showA) + "\">";
     h += "<label>Button 2 plays</label><input type=text name=b value=\"" + esc(showB) + "\">";
-    h += "<label>Button 3 plays</label><input type=text name=c value=\"" + esc(showC) + "\">";
-    h += F("<p>Tap a button to start its show, tap again to stop. Button 4 = stop everything.</p><button>Save</button></form>"
+    h += F("<p>Buttons 1 and 2: tap to start the show, tap again to stop. Button 3 = yes (high ticks and shakes), button 4 = no (low kick).</p><button>Save</button></form>"
            "<p><a href='/'>Pedal settings</a></p></body></html>");
     web->send(200, "text/html", h);
 }
