@@ -7,6 +7,7 @@
 #include <ESPmDNS.h>
 #include <HTTPClient.h>
 #include <Preferences.h>
+#include <Update.h>
 
 #ifndef FW_VERSION
 #define FW_VERSION "dev"
@@ -63,6 +64,7 @@ static void save() {
 bool hall_enabled() { return on && ssid.length() > 0; }
 
 // ---- status shown on the page ----
+static volatile bool updating = false;         // a firmware install is running (lights purple)
 static char lastBuf[64] = "no taps yet";
 struct LastMsg {   // plain buffer: read by the page/serial while the worker writes it
     LastMsg& operator=(const String& v) { strlcpy(lastBuf, v.c_str(), sizeof lastBuf); return *this; }
@@ -220,6 +222,7 @@ static void worker(void*) {
 //   light 3 green = Hard Swells playing
 //   a tap flashes that light white; a failed tap turns it red for 1.5 s
 bool hall_lights(uint32_t c[4]) {
+    if (updating) { for (int i = 0; i < 4; i++) c[i] = 0x8000ff; return true; }   // purple = installing
     if (!hall_enabled()) return false;
     uint32_t now = millis();
     bool up = WiFi.status() == WL_CONNECTED;
@@ -306,8 +309,21 @@ static void handlePage() {
     h += "<p class=s>Hall Wi-Fi: <b>" + String(up ? "connected, " + WiFi.localIP().toString() : (ssid.length() ? "not connected" : "not set")) +
          "</b><br>Last tap: " + esc(String(lastBuf)) + "<br>Lights: pin " + String(ledPin) +
          (plainPin[0] >= 0 ? " (plain LEDs)" : "") + (scanBuf[0] ? String("<br>Last light search: ") + esc(String(scanBuf)) : String("")) +
-         "<br>Firmware " FW_VERSION "</p><form method=post action='/hall/findlights'><button>Find the lights</button></form>"
+         "</p><form method=post action='/hall/findlights'><button>Find the lights</button></form>"
          "<p>Find the lights tries every pin for about a minute. Tap any pedal button when the lights come on.</p>";
+    h += F("<h3>Firmware</h3><p>This pedal: <b>" FW_VERSION "</b> &middot; newest: <b id=nv>checking...</b></p>"
+           "<button id=il disabled onclick='inst()'>Install latest</button> "
+           "<label>or upload a file <input type=file id=ff accept='.bin' onchange='send(this.files[0])'></label>"
+           "<p id=us></p><script>"
+           "const U='https://jobot101.github.io/Ragamuffin-Flasher/pedal/';"
+           "fetch(U+'manifest.json?'+Date.now()).then(r=>r.json()).then(m=>{nv.textContent=m.version;il.disabled=false;"
+           "if(m.version=='" FW_VERSION "')il.textContent='Install latest (already up to date)'}).catch(()=>nv.textContent='not reachable');"
+           "function inst(){us.textContent='Downloading...';fetch(U+'pedal.bin?'+Date.now()).then(r=>r.blob()).then(send)"
+           ".catch(()=>us.textContent='Download failed (is this phone on the internet?)')}"
+           "function send(b){us.textContent='Installing... the lights turn purple; do not unplug';const f=new FormData();f.append('f',b,'pedal.bin');"
+           "fetch('/update',{method:'POST',body:f}).then(r=>r.text()).then(t=>{us.textContent=t+' The pedal restarts; reload in 15 s.'})"
+           ".catch(()=>us.textContent='Install failed')}"
+           "</script>");
     h += "<form method=post action='/hall/save'>";
     h += String("<label><input type=checkbox name=on value=1") + (on ? " checked" : "") + "> Pedal drives the BOX</label>";
     h += "<label>Hall Wi-Fi name</label><input type=text name=ssid value=\"" + esc(ssid) + "\">";
@@ -346,6 +362,25 @@ static void handleFind() {
     web->send(303, "text/plain", "");
 }
 
+// Firmware over Wi-Fi, like the other hall boards:
+//   page -> Install latest (the phone fetches pedal.bin from Pages and posts it here), or upload a file,
+//   or from a computer:  curl -F "f=@pedal.bin" http://tribepedal.local/update
+// Settings are kept (NVS isn't touched).
+static void handleUpdateDone() {
+    bool ok = !Update.hasError();
+    String msg = ok ? String("Installed.") : String("Install failed: ") + Update.errorString();
+    web->send(ok ? 200 : 500, "text/plain", msg);
+    if (ok) { delay(500); ESP.restart(); }
+    updating = false;
+}
+static void handleUpdateUpload() {
+    HTTPUpload& u = web->upload();
+    if (u.status == UPLOAD_FILE_START) { updating = true; Update.begin(UPDATE_SIZE_UNKNOWN); }
+    else if (u.status == UPLOAD_FILE_WRITE) Update.write(u.buf, u.currentSize);
+    else if (u.status == UPLOAD_FILE_END) Update.end(true);
+    else if (u.status == UPLOAD_FILE_ABORTED) { Update.abort(); updating = false; }
+}
+
 void hall_init(WebServer& w) {
     web = &w;
     load();
@@ -357,4 +392,5 @@ void hall_init(WebServer& w) {
     web->on("/hall", handlePage);
     web->on("/hall/save", HTTP_POST, handleSave);
     web->on("/hall/findlights", HTTP_POST, handleFind);
+    web->on("/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
 }
