@@ -4,12 +4,12 @@
 - Firmware: the open-source pedal firmware (MIT), github.com/tribeofabraham/midi-foot-pedal @ a70e8ad (`src/main.cpp` -> `pedal.ino`, the rest as is).
   Ragamuffin additions are `hallbox.cpp/.h` and the lines marked "Ragamuffin" in `pedal.ino` and `config.cpp`.
 - **Hall BOX link:** the pedal joins the hall Wi-Fi and drives the chimes BOX's stored shows over HTTP, with no computer.
-  Button 1 = start/stop "Run Rudolph Run", 2 = start/stop "Freak Out", 3 = start/stop "Hard Swells" (20 s, make_beats.hard_swells), 4 = stop everything (owner: no pause needed).
+  Button 1 = start/stop "Run Rudolph Run", 2 = start/stop "Freak Out", 3 = "yes" (high ticks: hi-hat, rim, wood block + servo shakers 1 and 3), 4 = "no" (low kick + deep tom, twice); cues are `YES`/`NO` in hallbox.cpp (owner: no pause needed).
 - Four lights, one per button. The wiring isn't known yet: the stock build showed nothing on GPIO 13 x4 (2026-12-05).
   "Find the lights" (page button or serial `findlights`) tries each free pin as WS2812 data then as a plain LED, 1.2 s each;
   the user taps a button when lights come on (for plain LEDs, the button under the lit one). Saved in NVS `hall` `lpin lcnt pp0..pp3`.
   Colours: all red = no hall Wi-Fi, all amber = BOX not answering, ready = 1-3 blue + 4 red; light 1/2 green = its show is playing,
-  light 3 green = Hard Swells is playing. A tap flashes its light white; a failed tap shows red for 1.5 s.
+  light 3 green (yes), light 4 red (no). A tap flashes its light white; a failed tap shows red for 1.5 s.
   The pedal polls the BOX's `/songs` every 2 s so the lights follow shows started from the BOX page too.
 - Set the hall Wi-Fi over USB (USB serial port next to the MIDI port, `/dev/cu.usbmodem*` on a Mac): `wifi<TAB>ssid<TAB>password`; `status` prints JSON.
 - Or from a phone: join the pedal's own Wi-Fi (named after the pedal, open), open `http://192.168.4.1/hall`, type the hall Wi-Fi name + password, Save.
