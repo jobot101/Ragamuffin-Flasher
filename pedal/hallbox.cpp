@@ -177,17 +177,15 @@ static void startStop(const String& name, uint8_t btn) {
 // Yes / no cues: single strikes on the BOX (/play?o=&v=, outputs 1-based) and servo shakers (/servo/hit?ch=),
 // sent straight away so they work over a running show. ms = time from the tap.
 struct Cue { uint16_t ms; int8_t out; int8_t servo; uint8_t vel; };
-// YES: high ticks (hi-hat 61, rim 59, wood block 64) rising, maracas (servo 1) + fast shaker (servo 3) rattling under
+// A ding = cowbell (out 5, the highest ringing metal) + bell (out 63, rings longest), struck together.
+// YES: two dings
 static const Cue YES[] = {
-    {0, 61, -1, 110}, {0, -1, 1, 110}, {0, -1, 3, 100},
-    {90, 59, -1, 110}, {180, 61, -1, 115}, {180, -1, 3, 110},
-    {270, 64, -1, 120}, {360, 61, -1, 120}, {360, -1, 1, 120}, {360, -1, 3, 120},
-    {450, 59, -1, 125}, {540, 64, -1, 127}, {540, 61, -1, 127}, {540, -1, 3, 127},
+    {0, 5, -1, 127}, {0, 63, -1, 127},
+    {260, 5, -1, 127}, {260, 63, -1, 127},
 };
-// NO: low kick (25) + deep tom (26), then again softer
+// NO: one ding
 static const Cue NO[] = {
-    {0, 25, -1, 127}, {10, 26, -1, 127},
-    {380, 25, -1, 105}, {390, 26, -1, 100},
+    {0, 5, -1, 127}, {0, 63, -1, 127},
 };
 static void playCue(const Cue* c, size_t n) {
     uint32_t t0 = millis();
@@ -353,7 +351,7 @@ static void handlePage() {
     h += "<label>BOX IP if the address isn't found</label><input type=text name=ip value=\"" + esc(boxIp) + "\">";
     h += "<label>Button 1 plays</label><input type=text name=a value=\"" + esc(showA) + "\">";
     h += "<label>Button 2 plays</label><input type=text name=b value=\"" + esc(showB) + "\">";
-    h += F("<p>Buttons 1 and 2: tap to start the show, tap again to stop. Button 3 = yes (high ticks and shakes), button 4 = no (low kick).</p><button>Save</button></form>"
+    h += F("<p>Buttons 1 and 2: tap to start the show, tap again to stop. Button 3 = yes (two dings), button 4 = no (one ding).</p><button>Save</button></form>"
            "<p><a href='/'>Pedal settings</a></p></body></html>");
     web->send(200, "text/html", h);
 }

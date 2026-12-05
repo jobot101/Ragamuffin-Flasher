@@ -3,8 +3,8 @@
 // stored shows over HTTP, so it works on a plain USB charger with no computer.
 //   Button 1  start / stop show A (default "Run Rudolph Run")
 //   Button 2  start / stop show B (default "Freak Out")
-//   Button 3  "yes": high ticks + shakers
-//   Button 4  "no": low kick
+//   Button 3  "yes": two high dings
+//   Button 4  "no": one high ding
 // Wi-Fi over USB serial: wifi<TAB>ssid<TAB>password. Settings (Wi-Fi, BOX address, show names, on/off) live in NVS namespace "hall"; page at /hall.
 // MIDI over USB keeps working as before.
 #include <Arduino.h>
