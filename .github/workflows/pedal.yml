@@ -2,6 +2,7 @@
 # The Tribe of Abraham 4-button MIDI foot pedal (ESP32-S3 Super Mini), open firmware (MIT) from
 # github.com/tribeofabraham/midi-foot-pedal @ a70e8ad, plus hallbox.cpp: it joins the hall Wi-Fi and drives the BOX.
 # 4 MB, no PSRAM, DIO, USB-OTG (TinyUSB) for USB MIDI + keyboard, like the drum.
+# Core 3.1.0, not 3.2.0: the pedal's original firmware was built on 3.1.0, and its lights stayed dark on 3.2.0.
 name: pedal
 
 on:
@@ -28,14 +29,14 @@ jobs:
           path: |
             ~/.arduino15
             ~/.cache/arduino
-          key: arduino-esp32-3.2.0
+          key: arduino-esp32-3.1.0
 
       - uses: arduino/setup-arduino-cli@v2
       - name: install esp32 core 3.x + libraries
         run: |
           URL=https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
           arduino-cli core update-index --additional-urls $URL
-          arduino-cli core install esp32:esp32@3.2.0 --additional-urls $URL
+          arduino-cli core install esp32:esp32@3.1.0 --additional-urls $URL
           arduino-cli lib update-index
           arduino-cli lib install "Adafruit NeoPixel"
 

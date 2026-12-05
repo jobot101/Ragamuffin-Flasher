@@ -89,7 +89,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
 | `drumseq/**` | `drumseq.yml` | `drum/` (`keep_files`); 16 MB, PSRAM opi, `app3M_fat9M_16MB`, USB-OTG (TinyUSB MIDI) |
 | `drumpad/**` | `drumpad.yml` | `pad/` (`keep_files`); 4 MB like the solenoid, + Adafruit SSD1306/GFX |
 | `hexapod/**` | `hexapod.yml` | `servo/` (`keep_files`); 16 MB + OPI PSRAM like the drum |
-| `pedal/**` | `pedal.yml` | `pedal/` (`keep_files`); 4 MB, USB-OTG (TinyUSB MIDI), + Adafruit NeoPixel |
+| `pedal/**` | `pedal.yml` | `pedal/` (`keep_files`); 4 MB, USB-OTG (TinyUSB MIDI), + Adafruit NeoPixel, **core 3.1.0** (lights dark on 3.2.0) |
 | `flasher/**` | `flasher.yml` | the page root (`keep_files`) |
 
 - **Firmware builds:** arduino-cli with esp32 core 3.2.0, FQBN `esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=disabled,FlashSize=4M,PartitionScheme=default,FlashMode=dio`.
