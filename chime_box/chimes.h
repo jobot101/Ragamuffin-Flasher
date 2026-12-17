@@ -227,6 +227,10 @@ constexpr int PAD_N = 8;
 extern uint8_t padOn;                               // NVS "usbh": 1 = USB host for the pads (default), 0 = USB serial
 extern uint8_t padNote[PAD_N];                      // NVS "pnote": the note each pad sends (default 44 42 40 38 39 41 43 45)
 extern uint8_t padOut[PAD_N];                       // NVS "pout": 1-based output each pad strikes, 0 = none (default 25..32)
+extern uint8_t padKnobCC[PAD_N];                    // NVS "pkcc": the CC of knob Kn (default 70..77, LPD8 mk2)
+extern volatile uint8_t padKnob[PAD_N];             // knob positions (RAM): pad n's strike, full .. the output's cap
+extern volatile bool padReplug;                     // set by /pads?replug=1: USB port off and on
+extern volatile int padLearn;                       // >= 0 while learning: the next new note is pad padLearn+1's
 extern float   padBoost;                            // NVS "pboost": velocity multiplier, 1..8 (default 3)
 void   padsInit();                                  // setup(), after loadCfg(): USB host + tasks when padOn
 String padsJson();

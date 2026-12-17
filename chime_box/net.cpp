@@ -893,6 +893,8 @@ static void setupWeb() {
       if (server.hasArg(k)) { padOut[p] = (uint8_t)clampi(server.arg(k).toInt(), 0, MAX_OUT); any = true; }
       snprintf(k, sizeof k, "n%d", p + 1);
       if (server.hasArg(k)) { padNote[p] = (uint8_t)clampi(server.arg(k).toInt(), 0, 127); any = true; }
+      snprintf(k, sizeof k, "k%d", p + 1);
+      if (server.hasArg(k)) { padKnobCC[p] = (uint8_t)clampi(server.arg(k).toInt(), 0, 127); any = true; }
     }
     if (server.hasArg("boost")) { float b = server.arg("boost").toFloat(); padBoost = b < 1 ? 1 : b > 8 ? 8 : b; any = true; }
     if (server.hasArg("on")) {
@@ -900,10 +902,17 @@ static void setupWeb() {
       if (want != padOn) { padOn = want; restart = true; }
       any = true;
     }
+    if (server.hasArg("replug") && server.arg("replug").toInt()) padReplug = true;   // USB port off and on
+    if (server.hasArg("restart") && server.arg("restart").toInt()) restart = true;   // e.g. to look at the USB port afresh
     if (any && !savePads()) { server.send(503, "text/plain", "pads not saved: try again"); return; }
-    if (any) evlog("pads saved%s", restart ? ", restarting" : "");
+    if (any) evlog("pads saved");
+    if (server.hasArg("learn")) {               // learn=1: hit pads 1..8 once each, in order; their notes are saved
+      padLearn = server.arg("learn").toInt() ? 0 : -1;
+      evlog(padLearn == 0 ? "pads: learning, hit pads 1 to 8 in order" : "pads: learning stopped");
+    }
+    if (restart) evlog("pads: restarting");
     server.send(200, "application/json", padsJson());
-    if (restart) { delay(300); ESP.restart(); }
+    if (restart) restartAfterReply();
   });
   server.on("/padpage", [] { server.send_P(200, "text/html", PADS_PAGE); });
 

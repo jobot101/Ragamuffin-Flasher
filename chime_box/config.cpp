@@ -357,6 +357,7 @@ void loadCfg() {
   padOn = prefs.isKey("usbh") ? (prefs.getUChar("usbh", 1) ? 1 : 0) : 1;   // USB drum pads (pads.cpp)
   if (prefs.isKey("pnote") && prefs.getBytesLength("pnote") == PAD_N) prefs.getBytes("pnote", padNote, PAD_N);
   if (prefs.isKey("pout") && prefs.getBytesLength("pout") == PAD_N) prefs.getBytes("pout", padOut, PAD_N);
+  if (prefs.isKey("pkcc") && prefs.getBytesLength("pkcc") == PAD_N) prefs.getBytes("pkcc", padKnobCC, PAD_N);
   padBoost = constrain(gFloat("pboost", padBoost), 1.0f, 8.0f);
   for (int p = 0; p < PAD_N; p++) { if (padNote[p] > 127) padNote[p] = 0; if (padOut[p] > MAX_OUT) padOut[p] = 0; }
 
@@ -565,7 +566,7 @@ bool saveServo() {                 // servo board host/port (servo.cpp); the web
 bool savePads() {                  // USB drum pads (pads.cpp)
   if (!beginWrite()) return false;
   prefs.putUChar("usbh", padOn ? 1 : 0);
-  bool ok = putBlob("pnote", padNote, PAD_N) && putBlob("pout", padOut, PAD_N);
+  bool ok = putBlob("pnote", padNote, PAD_N) && putBlob("pout", padOut, PAD_N) && putBlob("pkcc", padKnobCC, PAD_N);
   prefs.putFloat("pboost", padBoost);
   endWrite();
   return ok;
