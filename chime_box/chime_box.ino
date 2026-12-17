@@ -24,6 +24,7 @@ void setup() {
   showsInit();    // stored shows (FAT, read only) and their PSRAM play buffer
   servoInit();    // servo shaker hits -> the servo board over WiFi (queue + core-0 task; no coil, no driver bus)
   coreSetup();    // everything off again: tester pin, every driver found (off-first init); then inputs and MIDI
+  padsInit();     // USB drum pads: the USB port becomes a host (NVS usbh, default on); hits -> sendMsg only
   xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(uiTask,  "ui",  10240, nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(calTask, "cal", 8192,  nullptr, 1, nullptr, 0);

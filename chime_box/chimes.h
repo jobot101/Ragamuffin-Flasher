@@ -218,6 +218,20 @@ void   servoSet(const String& host, uint16_t port); // core 0 (web): new host/po
 String servoJson();                                 // {"host","port","ip","found","sent","lost"}
 bool   saveServo();                                 // config.cpp: svh, svp
 
+// ---------------- USB drum pads (pads.cpp, core 0) ----------------
+// A USB MIDI drum pad (the shop's 8-pad XIAO M0, through a powered hub) on the BOX's own USB-C port. With pads on,
+// the port is a USB host: no USB serial to the PC, updates over WiFi only. Each pad's note-on becomes one
+// sendMsg(M_EXACT) on its output; core 1 applies cap, heat, budget and mute as for every strike. Velocity -> pulse
+// is linear: min + (full - min) * min(1, vel * boost / 127). Crosstalk filter: see pads.cpp.
+constexpr int PAD_N = 8;
+extern uint8_t padOn;                               // NVS "usbh": 1 = USB host for the pads (default), 0 = USB serial
+extern uint8_t padNote[PAD_N];                      // NVS "pnote": the note each pad sends (default 44 42 40 38 39 41 43 45)
+extern uint8_t padOut[PAD_N];                       // NVS "pout": 1-based output each pad strikes, 0 = none (default 25..32)
+extern float   padBoost;                            // NVS "pboost": velocity multiplier, 1..8 (default 3)
+void   padsInit();                                  // setup(), after loadCfg(): USB host + tasks when padOn
+String padsJson();
+bool   savePads();                                  // config.cpp: usbh, pnote, pout, pboost
+
 // ---------------- calibration / tuning task (cal.cpp, core 0) ----------------
 enum : int { CAL_IDLE = 0, CAL_SWEEP = 1, CAL_TUNE = 2, CAL_PZSCAN = 3, CAL_WALK = 4 };
 struct Step { uint16_t us, peak; };
@@ -357,3 +371,4 @@ void uiTask(void*);                             // core 0: the BOX screen
 extern const char PAGE[];                       // page.cpp: the phone page (PROGMEM)
 extern const char SIMPLE_PAGE[];                // simple.cpp: "/", big buttons only (the full page is /full)
 extern const char TEST_PAGE[];                  // testpage.cpp: /test, cycle once through every connected solenoid
+extern const char PADS_PAGE[];                  // pads.cpp: /padpage, the USB drum pads

@@ -881,6 +881,32 @@ static void setupWeb() {
     server.send(200, "application/json", servoJson());
   });
 
+  // ---- USB drum pads (pads.cpp) ----
+  // /pads                                   -> state JSON
+  // /pads?o1..o8=<out|0>&n1..n8=<note>&boost=1..8&on=0|1  -> set (saved); a change of "on" restarts the BOX
+  // /padpage                                -> the phone page for the pads
+  server.on("/pads", [] {
+    bool any = false, restart = false;
+    for (int p = 0; p < PAD_N; p++) {
+      char k[4];
+      snprintf(k, sizeof k, "o%d", p + 1);
+      if (server.hasArg(k)) { padOut[p] = (uint8_t)clampi(server.arg(k).toInt(), 0, MAX_OUT); any = true; }
+      snprintf(k, sizeof k, "n%d", p + 1);
+      if (server.hasArg(k)) { padNote[p] = (uint8_t)clampi(server.arg(k).toInt(), 0, 127); any = true; }
+    }
+    if (server.hasArg("boost")) { float b = server.arg("boost").toFloat(); padBoost = b < 1 ? 1 : b > 8 ? 8 : b; any = true; }
+    if (server.hasArg("on")) {
+      uint8_t want = server.arg("on").toInt() ? 1 : 0;
+      if (want != padOn) { padOn = want; restart = true; }
+      any = true;
+    }
+    if (any && !savePads()) { server.send(503, "text/plain", "pads not saved: try again"); return; }
+    if (any) evlog("pads saved%s", restart ? ", restarting" : "");
+    server.send(200, "application/json", padsJson());
+    if (restart) { delay(300); ESP.restart(); }
+  });
+  server.on("/padpage", [] { server.send_P(200, "text/html", PADS_PAGE); });
+
   // ---- settings ----
   server.on("/set", [] {
     // parse every field first: a bad one changes nothing; a blank one leaves that setting as it is

@@ -354,6 +354,11 @@ void loadCfg() {
   if (prefs.isKey("svh")) servoHost = gStr("svh");          // servo board (servo.cpp); default "hexapod"
   servoPort = prefs.isKey("svp") ? prefs.getUShort("svp", SERVO_PORT) : SERVO_PORT;
   if (!servoPort) servoPort = SERVO_PORT;
+  padOn = prefs.isKey("usbh") ? (prefs.getUChar("usbh", 1) ? 1 : 0) : 1;   // USB drum pads (pads.cpp)
+  if (prefs.isKey("pnote") && prefs.getBytesLength("pnote") == PAD_N) prefs.getBytes("pnote", padNote, PAD_N);
+  if (prefs.isKey("pout") && prefs.getBytesLength("pout") == PAD_N) prefs.getBytes("pout", padOut, PAD_N);
+  padBoost = constrain(gFloat("pboost", padBoost), 1.0f, 8.0f);
+  for (int p = 0; p < PAD_N; p++) { if (padNote[p] > 127) padNote[p] = 0; if (padOut[p] > MAX_OUT) padOut[p] = 0; }
 
   cfg.capUs    = gInt("cap", cfg.capUs);
   cfg.supplyMa = gInt("supma", cfg.supplyMa);
@@ -555,6 +560,15 @@ bool saveServo() {                 // servo board host/port (servo.cpp); the web
   prefs.putUShort("svp", servoPort ? servoPort : SERVO_PORT);
   endWrite();
   return true;
+}
+
+bool savePads() {                  // USB drum pads (pads.cpp)
+  if (!beginWrite()) return false;
+  prefs.putUChar("usbh", padOn ? 1 : 0);
+  bool ok = putBlob("pnote", padNote, PAD_N) && putBlob("pout", padOut, PAD_N);
+  prefs.putFloat("pboost", padBoost);
+  endWrite();
+  return ok;
 }
 
 void saveApPass(const String& p) {   // "" = back to the default; 8..63 characters, else kept as it was
