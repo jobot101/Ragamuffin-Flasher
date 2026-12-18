@@ -1372,6 +1372,24 @@ void coreLoop() {
     if (sent) holdAck = hw >> 8;
   }
 
+  // 12c. every 2 s, while no coil is on: a board that lost its own power and came back still ACKs, but its
+  // MCP23017 reset to all inputs, so every strike after that is silent. Read the output port's IODIR back; if it
+  // isn't all outputs the board was reset: set it up again (boardInit writes the zeros first). 2026-12-18.
+  static uint32_t lastCheck = 0;
+  if (ms - lastCheck >= 2000 && onCount == 0 && !tOn && !stuckMask) {
+    lastCheck = ms;
+    for (uint8_t b = 0; b < MAX_BOARDS; b++) {
+      if (bState[b] != B_OK) continue;
+      uint8_t dir = 0;
+      if (!regRead(b, portBNow ? R_IODIRB : R_IODIRA, dir)) { boardFault(b, "check"); continue; }
+      if (dir == 0x00) continue;                 // the output port: every pin an output (power-on reset = 0xFF)
+      evlog("driver 0x%02X was reset (lost power?): set up again", (unsigned)(BOARD_BASE + b));
+      if (!boardInit(b)) boardFault(b, "set up again");
+      else if (b == 0) trigInit();
+    }
+    lastPass = micros();
+  }
+
   // 13. every 3 s, while nothing is on or queued, look again for drivers that aren't OK
   static uint32_t lastAuto = 0;
   if (ms - lastAuto >= 3000) {
