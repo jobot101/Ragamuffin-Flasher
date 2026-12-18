@@ -30,14 +30,14 @@ jobs:
             ~/.arduino15
             ~/.cache/arduino
             ~/Arduino/libraries
-          key: arduino-esp32-3.2.0-chimebox
+          key: arduino-esp32-3.3.10-chimebox
 
       - uses: arduino/setup-arduino-cli@v2
       - name: install esp32 core 3.x + libraries
         run: |
           URL=https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
           arduino-cli core update-index --additional-urls $URL
-          arduino-cli core install esp32:esp32@3.2.0 --additional-urls $URL
+          arduino-cli core install esp32:esp32@3.3.10 --additional-urls $URL
           arduino-cli lib update-index
           arduino-cli lib install "Adafruit MCP23017 Arduino Library" "PubSubClient" "LovyanGFX"
 

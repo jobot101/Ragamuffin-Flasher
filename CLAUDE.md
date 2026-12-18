@@ -36,7 +36,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
 - **`drumpad/`:** the 4-piezo drum pad on a XIAO ESP32-S3. It is the pin finder for now (results on the pad's OLED). Start with `drumpad/HANDOFF.md`. Flasher button **Drum pad** (green), published to `pad/`.
 - **`pedal/`:** the Tribe of Abraham 4-button MIDI foot pedal (open firmware) plus a Hall BOX link: it joins the hall Wi-Fi and plays/pauses the BOX's shows. Start with `pedal/HANDOFF.md`. Published to `pedal/` (no flasher button yet).
 - **`hexapod/`:** the hexapod servo tester (Freenove board, 2x PCA9685) on an ESP32-S3 N16R8, plus a PC slider controller in `hexapod/controller/`. Start with `hexapod/HANDOFF.md`. Flasher button **Servos** (blue), published to `servo/`.
-- **`chime_box/`:** the hall chimes' control firmware on the original **ESP32-S3-BOX** (TT21100 touch, ILI9342C, ES8311 speaker) and its dock. Modular since 2026-11-08. **Solenoids only since 2026-11-20** (owner: "chimes driven by a sequencer machine and app"): Verna's voice, MIDI in, pedals, arm, radar and CSI are gone; don't add them back. Published from the BOX's local builds on 2026-12-04:
+- **`chime_box/`:** the hall chimes' control firmware on the original **ESP32-S3-BOX** (TT21100 touch, ILI9342C, ES8311 speaker) and its dock. Modular since 2026-11-08. **Solenoids only since 2026-11-20** (owner: "chimes driven by a sequencer machine and app"): Verna's voice, DIN MIDI in, pedals, arm, radar and CSI are gone; don't add them back. The one exception, by the owner's request on 2026-12-17: USB drum pads (`pads.cpp`). Published from the BOX's local builds on 2026-12-04:
   - **Read first:**
     - `chimes.h` is the shared contract.
     - `DESIGN.md` is the spec and the safety rules.
@@ -56,6 +56,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
     - `servo.cpp`: servo shakers. Show outputs 65–96 are servo channels 0–31 on the hexapod servo board; core 1 queues each hit and a core-0 task sends `hit <ch> <vel>` by UDP (port 47720) to the host in `/servo` (NVS `svh`/`svp`, default `hexapod`). The servo board never goes on the driver bus (it locks up at 400 kHz).
     - `simple.cpp`: the simple big-button page at `/` (the full page is at `/full`).
     - `lights.cpp`: WS2812 lights that follow the beat (24-LED ring on G39, 8x32 panel on G12); read-only on strikes.
+    - `pads.cpp`: USB drum pads. With NVS `usbh` = 1 (the default) the BOX's own USB-C is a **USB host**: no USB serial, updates over WiFi only; `/pads?on=0` gives serial back after a restart. The pad (an Akai LPD8 mk2, or the shop's XIAO M0 pad) goes through a powered hub, since the BOX gives no 5 V on its USB. Each note-on becomes one `sendMsg(M_EXACT)`: pads 1–8 → outputs `pout` (default 25–32), notes `pnote` (default 36–43), velocity × `pboost`, knob K*n* (CC `pkcc`, default 70–77) raises pad *n*'s strike from the output's full to its cap. A crosstalk filter, `/pads?learn=1`, and `/padpage` (the phone page). USB host errors are copied into the `/status` log as `esp: ...`. Known: a hub attached at boot sometimes fails to start and only a physical replug helps (`/pads?replug=1` hasn't worked with that hub, and once restarted the BOX).
   - **Generated files:** `presets.cpp` (the Tribe of Abraham presets, MIT). Regenerate them with `chime_box/tools/`; never hand-edit them.
   - **Pins:**
     - Drivers: MCP23017 0x20–0x27 on SDA 41 / SCL 40, up to 64 outputs. Outputs 1–25 are the tubes.
@@ -67,6 +68,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
     - A supply budget in mA, a heat bucket per coil, and an off gap before the next strike.
     - A flash-write hold around every NVS or OTA write.
     - Everything off at boot (`driversOffNow` first) and on panic.
+    - Every 2 s, while no coil is on, each OK board's IODIR is read back: a board that lost its own power still ACKs but is back to all inputs, so it is set up again (off first).
   - **Never put the plain `chime.bin` on a BOX:** it drives the screen's pins. Install latest only accepts a manifest with `"box": true`.
   - **NVS:** namespace `chime`; DESIGN.md and ROUND2.md list the keys. USB serial `wifi<TAB>ssid<TAB>pass` sets the hall WiFi, and `help` lists the bench commands.
   - **Local OTA from the PC:**
@@ -83,7 +85,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
 |---|---|---|
 | `solenoid/**` | `solenoid.yml` | `sol/` (`keep_files`) |
 | `chime/**` | `chime.yml` | `chime/` (`keep_files`) |
-| `chime_box/**` | `chimebox.yml` | `chimebox/` (`keep_files`); 16 MB, PSRAM opi, `app3M_fat9M_16MB` |
+| `chime_box/**` | `chimebox.yml` | `chimebox/` (`keep_files`); 16 MB, PSRAM opi, `app3M_fat9M_16MB`, **core 3.3.10** (USB hub support for the pads) |
 | `window/**` | `window.yml` | `window/` (`keep_files`) |
 | `stairs/**` | `stairs.yml` | `stairs/` (`keep_files`) |
 | `drumseq/**` | `drumseq.yml` | `drum/` (`keep_files`); 16 MB, PSRAM opi, `app3M_fat9M_16MB`, USB-OTG (TinyUSB MIDI) |
