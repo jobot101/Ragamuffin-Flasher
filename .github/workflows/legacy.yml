@@ -1,0 +1,86 @@
+# Legacy Companion (legacy/): builds on its own and publishes ONLY https://jobot101.github.io/Ragamuffin-Flasher/legacy/.
+# Pocket visit companion on the Waveshare ESP32-S3-Touch-AMOLED-1.8 V1 (SH8601 / FT3168).
+# 16 MB image (two 3 MB OTA slots), octal PSRAM, native-USB serial. Display driver is bundled in legacy/src/gfx.
+name: legacy
+
+on:
+  push:
+    branches: [main, "dev/**"]
+    paths: [legacy/**, .github/workflows/legacy.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: legacy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/.cache/arduino
+            ~/Arduino/libraries
+          key: arduino-esp32-3.3.10-legacy
+
+      - uses: arduino/setup-arduino-cli@v2
+      - name: install esp32 core 3.x
+        run: |
+          URL=https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index --additional-urls $URL
+          arduino-cli core install esp32:esp32@3.3.10 --additional-urls $URL
+
+      - name: compile
+        run: |
+          set -o pipefail
+          echo "#define FW_VERSION \"${GITHUB_SHA::7}\"" > legacy/version.h
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB" \
+            --export-binaries --output-dir out legacy 2>&1 | tee legacy.log
+
+      - name: report compile errors
+        if: failure()
+        run: grep -E "error:|Error" legacy.log | head -30 | while IFS= read -r l; do echo "::error::${l//%/%25}"; done
+
+      - name: package
+        run: |
+          B0=$(find ~/.arduino15 -name boot_app0.bin | head -1)
+          d=legacy; mkdir -p pub/$d
+          cp out/legacy.ino.bootloader.bin pub/$d/bootloader.bin
+          cp out/legacy.ino.partitions.bin pub/$d/partitions.bin
+          cp "$B0" pub/$d/boot_app0.bin
+          cp out/legacy.ino.bin pub/$d/legacy.bin
+          cat > pub/$d/manifest.json <<JSON
+          {"name":"legacy companion","version":"${GITHUB_SHA::7}","builds":[{"chipFamily":"ESP32-S3","parts":[
+            {"path":"bootloader.bin","offset":0},{"path":"partitions.bin","offset":32768},
+            {"path":"boot_app0.bin","offset":57344},{"path":"legacy.bin","offset":65536}]}]}
+          JSON
+          ls -la pub/$d
+          echo "::notice::legacy ${GITHUB_SHA::7}: $(stat -c %s pub/$d/legacy.bin) bytes"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacy
+          path: pub/legacy/
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: { group: gh-pages, cancel-in-progress: false }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: legacy, path: legacy }
+      - name: publish legacy/ only (rest of the flasher site untouched)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: legacy
+          destination_dir: legacy
+          keep_files: true

@@ -36,6 +36,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
 - **`drumpad/`:** the 4-piezo drum pad on a XIAO ESP32-S3. It is the pin finder for now (results on the pad's OLED). Start with `drumpad/HANDOFF.md`. Flasher button **Drum pad** (green), published to `pad/`.
 - **`pedal/`:** the Tribe of Abraham 4-button MIDI foot pedal (open firmware) plus a Hall BOX link: it joins the hall Wi-Fi and plays/pauses the BOX's shows. Start with `pedal/HANDOFF.md`. Published to `pedal/` (no flasher button yet).
 - **`hexapod/`:** the hexapod servo tester (Freenove board, 2x PCA9685) on an ESP32-S3 N16R8, plus a PC slider controller in `hexapod/controller/`. Start with `hexapod/HANDOFF.md`. Flasher button **Servos** (blue), published to `servo/`.
+- **`legacy/`:** the Legacy Companion, a pocket visit timer for Legacy Osteopathic on the Waveshare ESP32-S3-Touch-AMOLED-1.8 V1. Start with `legacy/HANDOFF.md`. Flasher button **Legacy** (green), published to `legacy/`.
 - **`chime_box/`:** the hall chimes' control firmware on the original **ESP32-S3-BOX** (TT21100 touch, ILI9342C, ES8311 speaker) and its dock. Modular since 2026-11-08. **Solenoids only since 2026-11-20** (owner: "chimes driven by a sequencer machine and app"): Verna's voice, DIN MIDI in, pedals, arm, radar and CSI are gone; don't add them back. The one exception, by the owner's request on 2026-12-17: USB drum pads (`pads.cpp`). Published from the BOX's local builds on 2026-12-04:
   - **Read first:**
     - `chimes.h` is the shared contract.
@@ -91,6 +92,7 @@ GitHub Actions is the build machine. Ship a change by pushing to `main`, then re
 | `drumseq/**` | `drumseq.yml` | `drum/` (`keep_files`); 16 MB, PSRAM opi, `app3M_fat9M_16MB`, USB-OTG (TinyUSB MIDI) |
 | `drumpad/**` | `drumpad.yml` | `pad/` (`keep_files`); 4 MB like the solenoid, + Adafruit SSD1306/GFX |
 | `hexapod/**` | `hexapod.yml` | `servo/` (`keep_files`); 16 MB + OPI PSRAM like the drum |
+| `legacy/**` | `legacy.yml` | `legacy/` (`keep_files`); 16 MB, PSRAM opi, `app3M_fat9M_16MB`, core 3.3.10 |
 | `pedal/**` | `pedal.yml` | `pedal/` (`keep_files`); 4 MB, USB-OTG (TinyUSB MIDI), + Adafruit NeoPixel, **core 3.1.0** (lights dark on 3.2.0) |
 | `flasher/**` | `flasher.yml` | the page root (`keep_files`) |
 

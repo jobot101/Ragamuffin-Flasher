@@ -10,6 +10,7 @@
 //   drum      = drum sequencer: phone page + USB/DIN MIDI + solenoids, ESP32-S3 N16R8 (16 MB; drumseq/ here)
 //   pad       = drum pad: 4 piezos + knob + screen on a XIAO ESP32-S3, pin finder for now (drumpad/ here)
 //   servo     = hexapod servo tester: Freenove board (2x PCA9685) on the ESP32-S3 N16R8 (hexapod/ here)
+//   legacy    = Legacy Companion: Waveshare ESP32-S3-Touch-AMOLED-1.8 V1 (16 MB; legacy/ here)
 // Android Chrome can't reach these through Web Serial, so we open them over WebUSB:
 //   303A (native)  -> Google's web-serial-polyfill (CDC-ACM)
 //   1A86 (CH340)   -> esptool-js's own WebUSBSerialPort
@@ -31,6 +32,7 @@ const BOARDS = {
   drum: { base: './drum/', label: 'drum sequencer', expectMB: 16 },
   pad: { base: './pad/', label: 'drum pad', expectMB: 0 },
   servo: { base: './servo/', label: 'hexapod servos', expectMB: 16 },
+  legacy: { base: './legacy/', label: 'Legacy Companion', expectMB: 16 },
 }
 
 const $ = (id) => document.getElementById(id)
@@ -66,6 +68,7 @@ async function loadManifests() {
   try { manifests.drum = await getJSON(BOARDS.drum.base + 'manifest.json') } catch {}
   try { manifests.pad = await getJSON(BOARDS.pad.base + 'manifest.json') } catch {}
   try { manifests.servo = await getJSON(BOARDS.servo.base + 'manifest.json') } catch {}
+  try { manifests.legacy = await getJSON(BOARDS.legacy.base + 'manifest.json') } catch {}
   render(true)
 }
 
@@ -76,7 +79,7 @@ function render(hint = false) {
   const m = board === 'cam' ? manifests.cam?.qspi : manifests[board]
   $('fw').textContent = m ? `build ${m.version}` : 'files missing'
   flashBtn.disabled = !m || busy
-  flashBtn.textContent = { arm: 'Flash the arm', cam: 'Flash the camera', sol: 'Flash the solenoid', chime: 'Flash the chimes', chimebox: 'Flash the chimes BOX', window: 'Flash the window lights', stairs: 'Flash the stair lights', drum: 'Flash the drum', pad: 'Flash the drum pad', servo: 'Flash the servo board' }[board]
+  flashBtn.textContent = { arm: 'Flash the arm', cam: 'Flash the camera', sol: 'Flash the solenoid', chime: 'Flash the chimes', chimebox: 'Flash the chimes BOX', window: 'Flash the window lights', stairs: 'Flash the stair lights', drum: 'Flash the drum', pad: 'Flash the drum pad', servo: 'Flash the servo board', legacy: 'Flash the Legacy Companion' }[board]
   if (hint) status({
     arm: 'Plug the Waveshare board (round, with the speaker) into this phone.',
     cam: 'Plug the camera module into this phone by its own USB-C. Unplug it from the arm first.',
@@ -88,6 +91,7 @@ function render(hint = false) {
     drum: 'Plug the drum ESP32-S3 into this phone by its COM port (the CH343 one, not the native USB). Switch the 12 V solenoid supply off first.',
     pad: 'Plug the drum pad (XIAO ESP32-S3) into this phone by its USB-C.',
     servo: 'Plug the servo ESP32-S3 into this phone by its COM port (the CH343 one, not the native USB). Unplug the servo battery first.',
+    legacy: 'Plug the small Waveshare touch screen (1.8 AMOLED, V1) in by its USB-C. This erases what is on it now.',
   }[board])
 }
 
@@ -190,6 +194,7 @@ async function flash() {
       drum: 'Drum done ✓ — join WiFi “Raga-drumseq” (pw ragamuffin) and the drum page opens by itself (or 192.168.4.1). Solenoid driver on I2C SDA 8 / SCL 9, DIN MIDI out on GPIO 17. A full erase wiped saved patterns.',
       pad: 'Drum pad done ✓ — the pad screen says PAD TEST: hit each pad and turn/push the knob, it shows the pin for each. It joins the drum’s WiFi by itself.',
       servo: 'Servo board done ✓ — join WiFi “Raga-hexapod” (pw ragamuffin) → 192.168.4.1: scan, init, then “15 1500” or “sweep 15”; off = limp. Servos stay limp until told. PCA9685s on SDA 8 / SCL 9.',
+      legacy: 'Legacy Companion done ✓ — the lantern comes up. Swipe to Settings for its WiFi name and password, join it → 192.168.4.1 (user legacy, same password) to set the time and WiFi.',
     }[board], 'ok')
     document.body.classList.add('done')
   } catch (e) {
